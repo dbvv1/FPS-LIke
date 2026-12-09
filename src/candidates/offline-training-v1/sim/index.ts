@@ -1,9 +1,11 @@
 export { Game, DEFAULT_RULES } from './game.js';
-export type { Observation, VisibleEnemy } from './game.js';
+export type { GameOptions, Observation, ObservedUtility, RevealedEnemy, VisibleEnemy } from './game.js';
 export { Bot } from './bot.js';
 export { initNavigation, Navigation } from './navigation.js';
 export { eye } from './physics.js';
+export { aimUtilityThrow, createUtilityStats, isUtilityActive, resolveUtilityLanding, segmentIntersectsSmoke, smokeOccludesSegment } from './utility.js';
 export { MAP } from '../content/map.js';
+export { UTILITY, SQUAD_UTILITY_LOADOUTS, roundUtilityCharges } from '../content/utility.js';
 export { WEAPONS } from '../content/weapons.js';
 export { DIFFICULTIES } from '../content/difficulty.js';
 export * from './reload.js';

@@ -99,9 +99,11 @@ export class Controls {
     document.addEventListener('keydown', e => {
       if (e.code === 'Escape' && (this.locked || this.requestPending)) { this.pause(); return; }
       if (!this.isActivelyLocked() || e.repeat) return;
-      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyV', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'KeyE', 'KeyR', 'Digit1', 'Digit2', 'Space'].includes(e.code)) e.preventDefault();
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyV', 'KeyQ', 'KeyC', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'KeyE', 'KeyR', 'Digit1', 'Digit2', 'Space'].includes(e.code)) e.preventDefault();
       this.held.add(e.code);
       if (e.code === 'KeyR') this.add({ type: 'reload' });
+      else if (e.code === 'KeyQ') this.add({ type: 'utility', kind: 'smoke', yaw: this.yaw, pitch: this.pitch });
+      else if (e.code === 'KeyC') this.add({ type: 'utility', kind: 'recon', yaw: this.yaw, pitch: this.pitch });
       else if (e.code === 'Digit1' || e.code === 'Digit2') this.add({ type: 'switch', weapon: e.code === 'Digit1' ? 'rifle' : 'pistol' });
       else if (e.code === 'KeyV') { this.sprinting = true; this.add({ type: 'sprint', active: true }); }
       else { this.move(); if (e.code === 'KeyE') this.add({ type: 'interact', held: true }); }
@@ -263,7 +265,8 @@ export class Controls {
         // A later weapon selection or sprint entry cancels prior weapon-specific intents.
         // Never replay an old pistol click/reload against the final rifle or active sprint.
         if (action.type === 'switch' || (action.type === 'sprint' && action.active)) { continuous.delete('shoot'); continuous.delete('reload'); }
-        continuous.set(action.type, queued);
+        const key = action.type === 'utility' ? `utility:${action.kind}` : action.type;
+        continuous.set(key, queued);
       }
       consumed++;
     }

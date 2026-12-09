@@ -10,7 +10,7 @@ import { ArtStandards, artEnabled, type ArtSlot } from './art-standards.js';
 import { KIT, environmentEnabled, makeKitWall, kitTexture, floorPixels, kitBudget, createWallGrime, courtyardFaces, wallSeamGeometry } from './environment-kit.js';
 import { groundLevels, groundUV, createGroundSurface } from './ground.js';
 import { YARD, wallStrip } from './yard.js';
-import { Feedback } from './feedback.js';
+import { Feedback, utilityVisuals } from './feedback.js';
 import { targetTriangles, targetVertices, targetColor } from './target.js';
 import { MAP } from '../content/map.js';
 import { eye } from '../sim/physics.js';
@@ -35,8 +35,11 @@ export class View {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(80, 1, 0.05, 100);
   private feedback = new Feedback();
-  private impacts: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[] = [];
-  private tracers: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>[] = [];
+  private impacts: THREE.Mesh[] = [];
+  private smokes: { group: THREE.Group; shell: THREE.Mesh<THREE.SphereGeometry, THREE.MeshStandardMaterial>; core: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> }[] = [];
+  private recons: { group: THREE.Group; body: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>; ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> }[] = [];
+  private revealMarkers: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>[] = [];
+  private smokeVeil: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> | null = null;
   private actors = new Map<string, THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>>();
   private weapon = new THREE.Group();
   private rifle = new THREE.Group();
@@ -255,10 +258,11 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     this.renderer.setSize(w, h, false); this.camera.aspect = w / Math.max(1, h); this.camera.updateProjectionMatrix();
     this.post?.resize(w,h,this.renderer.getPixelRatio());
   }
-  render(state: GameState, player: Actor, yaw: number, pitch: number, now: number, dt: number, observer?: ObserverCamera) {
+  render(state: GameState, player: Actor, yaw: number, pitch: number, now: number, _dt: number, observer?: ObserverCamera) {
     this.environmentPresented = false; this.artPresented = false;
-    const pose = weaponPose(state, player), effects=this.feedback.update(state,now);
-    cameraPose(this.camera, observer?.position ?? eye(player), observer?.yaw ?? yaw, observer?.pitch ?? pitch);
+    const viewerOrigin = observer?.position ?? eye(player);
+    const pose = weaponPose(state, player), effects=this.feedback.update(state,now), tactical = utilityVisuals(state, player, viewerOrigin);
+    cameraPose(this.camera, viewerOrigin, observer?.yaw ?? yaw, observer?.pitch ?? pitch);
     const fov = observer?.fov ?? 80;
     if (this.camera.fov !== fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     this.weapon.position.set(pose.x, pose.y, pose.z);
@@ -298,41 +302,93 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     }
     const visibleImpacts=effects.filter(e=>e.age<180&&e.shot.impact!.kind!=='range');
     while(this.impacts.length<visibleImpacts.length){
-      const mesh=new THREE.Mesh(new THREE.SphereGeometry(.038,5,3),new THREE.MeshBasicMaterial({color:0xffe1a8,depthWrite:false,toneMapped:false}));
-      mesh.userData.lightingCue=true;mesh.userData.noShadow=true;
+      const mesh=new THREE.Mesh(new THREE.SphereGeometry(.035,5,3),new THREE.MeshBasicMaterial({color:0xe6c49a,depthWrite:false}));
       this.scene.add(mesh);this.geometries.add(mesh.geometry);this.materials.add(mesh.material);this.impacts.push(mesh);
     }
     for(const [i,mesh]of this.impacts.entries()){
       const event=visibleImpacts[i];mesh.visible=!!event;if(!event)continue;
       const impact=event.shot.impact!,dx=impact.origin.x-impact.end.x,dy=impact.origin.y-impact.end.y,dz=impact.origin.z-impact.end.z,length=Math.hypot(dx,dy,dz)||1;
       mesh.position.set(...toThree({x:impact.end.x+dx/length*.018,y:impact.end.y+dy/length*.018,z:impact.end.z+dz/length*.018}));
-      const isHeadOrKill=impact.kind==='actor'&&(impact.killed||event.shot.part==='head');
-      mesh.material.color.setHex(impact.kind==='actor'?(isHeadOrKill?0xffd978:0xff6b52):0xffe1a8);
-      mesh.scale.setScalar((1-event.age/180)*(impact.kind==='actor'?(isHeadOrKill?1.75:1.35):1.8));
+      mesh.scale.setScalar((1-event.age/180)*(impact.kind==='actor'?1.2:1.8));
     }
-    const visibleTracers=effects.filter(e=>e.age<110&&e.shot.impact);
-    while(this.tracers.length<visibleTracers.length){
-      const geometry=new THREE.BufferGeometry();
-      geometry.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array(6),3));
-      const material=new THREE.LineBasicMaterial({color:0xffdf9e,transparent:true,opacity:0.75,depthWrite:false,toneMapped:false});
-      const line=new THREE.Line(geometry,material);
-      line.frustumCulled=false;line.userData.lightingCue=true;line.userData.noShadow=true;
-      this.scene.add(line);this.geometries.add(geometry);this.materials.add(material);this.tracers.push(line);
+    while (this.smokes.length < tactical.smokes.length) {
+      const group = new THREE.Group();
+      group.userData.lightingCue = true;
+      const shell = new THREE.Mesh(
+        new THREE.SphereGeometry(1, 20, 14),
+        new THREE.MeshStandardMaterial({ color: 0xc8dcde, roughness: 0.96, metalness: 0, transparent: true, opacity: 0.82, side: THREE.DoubleSide, depthWrite: false }),
+      );
+      const core = new THREE.Mesh(
+        new THREE.SphereGeometry(0.76, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0x9bb5b9, transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: true }),
+      );
+      shell.userData.noShadow = true; core.userData.noShadow = true;
+      group.add(core, shell); this.scene.add(group);
+      this.geometries.add(shell.geometry); this.geometries.add(core.geometry);
+      this.materials.add(shell.material); this.materials.add(core.material);
+      this.smokes.push({ group, shell, core });
     }
-    for(const [i,line]of this.tracers.entries()){
-      const event=visibleTracers[i];line.visible=!!event;if(!event)continue;
-      const impact=event.shot.impact!;
-      const dx=impact.end.x-impact.origin.x,dy=impact.end.y-impact.origin.y,dz=impact.end.z-impact.origin.z,len=Math.hypot(dx,dy,dz)||1;
-      // Offset tracer start slightly forward so local first-person camera does not clip near plane.
-      const startOffset=Math.min(len*0.35,event.shot.actorId===player.id?0.75:0.45);
-      const sx=impact.origin.x+dx/len*startOffset,sy=impact.origin.y+dy/len*startOffset-(event.shot.actorId===player.id?0.12:0.06),sz=impact.origin.z+dz/len*startOffset;
-      const pos=line.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const p0=toThree({x:sx,y:sy,z:sz}),p1=toThree(impact.end);
-      pos.setXYZ(0,p0[0],p0[1],p0[2]);pos.setXYZ(1,p1[0],p1[1],p1[2]);
-      pos.needsUpdate=true;
-      const fade=Math.max(0,1-event.age/110);
-      line.material.color.setHex(event.shot.actorId===player.id?0xffe5a8:0xffb074);
-      line.material.opacity=fade*0.72;
+    for (const [i, item] of this.smokes.entries()) {
+      const s = tactical.smokes[i]; item.group.visible = !!s; if (!s) continue;
+      item.group.position.set(...toThree(s.center));
+      item.group.scale.setScalar(Math.max(0.06, s.radius * s.scale));
+      item.shell.material.color.setHex(s.ally ? 0xc8dcde : 0xd6cfc7);
+      item.core.material.color.setHex(s.ally ? 0x9bb5b9 : 0xb3a89e);
+      item.shell.material.opacity = s.opacity;
+      item.core.material.opacity = Math.min(0.96, s.opacity * 1.1);
+      item.core.visible = s.active;
+    }
+    if (tactical.insideSmokeAlpha > 0.01) {
+      if (!this.smokeVeil) {
+        const geometry = new THREE.SphereGeometry(0.18, 12, 8);
+        const material = new THREE.MeshBasicMaterial({ color: 0xa8bcc0, transparent: true, opacity: 0, side: THREE.BackSide, depthTest: false, depthWrite: false });
+        this.smokeVeil = new THREE.Mesh(geometry, material);
+        this.smokeVeil.renderOrder = 999;
+        this.smokeVeil.userData.lightingCue = true;
+        this.smokeVeil.userData.noShadow = true;
+        this.geometries.add(geometry); this.materials.add(material);
+        this.camera.add(this.smokeVeil);
+      }
+      this.smokeVeil.visible = true;
+      this.smokeVeil.material.opacity = tactical.insideSmokeAlpha;
+    } else if (this.smokeVeil) {
+      this.smokeVeil.visible = false;
+    }
+    while (this.recons.length < tactical.recons.length) {
+      const group = new THREE.Group();
+      group.userData.lightingCue = true;
+      const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), new THREE.MeshBasicMaterial({ color: 0x5ce0d2 }));
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.93, 1.0, 36), new THREE.MeshBasicMaterial({ color: 0x5ce0d2, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }));
+      ring.rotation.x = -Math.PI / 2;
+      body.userData.noShadow = true; ring.userData.noShadow = true;
+      group.add(body, ring); this.scene.add(group);
+      this.geometries.add(body.geometry); this.geometries.add(ring.geometry);
+      this.materials.add(body.material); this.materials.add(ring.material);
+      this.recons.push({ group, body, ring });
+    }
+    for (const [i, item] of this.recons.entries()) {
+      const r = tactical.recons[i]; item.group.visible = !!r; if (!r) continue;
+      const tint = r.ally ? 0x5ce0d2 : 0xf48c56;
+      item.body.material.color.setHex(tint); item.ring.material.color.setHex(tint);
+      item.body.position.set(...toThree(r.center));
+      item.body.rotation.y = state.time * 0.00004;
+      item.ring.visible = r.active && r.pulseOpacity > 0.01;
+      item.ring.position.set(...toThree({ ...r.position, y: 0.035 }));
+      item.ring.scale.setScalar(Math.max(0.2, r.pulseRadius));
+      item.ring.material.opacity = r.pulseOpacity;
+    }
+    while (this.revealMarkers.length < tactical.revealedActors.length) {
+      const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), new THREE.MeshBasicMaterial({ color: 0xff9e57, transparent: true, opacity: 0.92, depthTest: false, depthWrite: false }));
+      marker.renderOrder = 990;
+      marker.userData.lightingCue = true; marker.userData.noShadow = true;
+      this.scene.add(marker);
+      this.geometries.add(marker.geometry); this.materials.add(marker.material);
+      this.revealMarkers.push(marker);
+    }
+    for (const [i, marker] of this.revealMarkers.entries()) {
+      const target = tactical.revealedActors[i]; marker.visible = !!target; if (!target) continue;
+      marker.position.set(...toThree({ x: target.position.x, y: target.markerY, z: target.position.z }));
+      marker.rotation.y = state.time * 0.00005;
     }
     this.bomb.visible = state.bomb.planted || !state.bomb.carrier;
     this.bomb.position.set(...toThree(state.bomb.position));
@@ -344,6 +400,13 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     }else this.renderer.render(this.scene, this.camera);
     this.environmentPresented = this.environment; this.artPresented = this.art?.info.state === 'ready';
   }
-  reset() {this.artPresented=false;this.environmentPresented=false;this.feedback.reset();for(const mesh of this.impacts)mesh.visible=false;for(const line of this.tracers)line.visible=false;}
+  reset() {
+    this.artPresented=false;this.environmentPresented=false;this.feedback.reset();
+    for(const mesh of this.impacts)mesh.visible=false;
+    for(const s of this.smokes)s.group.visible=false;
+    for(const r of this.recons)r.group.visible=false;
+    for(const m of this.revealMarkers)m.visible=false;
+    if(this.smokeVeil)this.smokeVeil.visible=false;
+  }
   dispose() { this.artPresented=false; this.art?.dispose(); this.aiMaterials?.dispose(); this.sky?.dispose(); this.post?.dispose(); if(this.lighting)this.scene.traverse(o=>{if(o instanceof THREE.DirectionalLight)o.shadow.dispose();}); this.environmentPresented=false;for (const g of this.geometries) g.dispose(); for (const m of this.materials) m.dispose(); for(const t of this.textures)t.dispose(); for(const t of this.dressingTextures)t.dispose(); this.renderer?.dispose(); }
 }

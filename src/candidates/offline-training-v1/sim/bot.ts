@@ -5,11 +5,13 @@ import { WEAPONS } from '../content/weapons.js';
 import { angles, flatDistance, nextRandom } from './math.js';
 import { friendlyInFiringLane } from './firing-lane.js';
 import { eye } from './physics.js';
+import { aimUtilityThrow } from './utility.js';
 import type { Navigation } from './navigation.js';
 import type { Observation } from './game.js';
 import { SECOND, type Command, type Difficulty, type Vec3, type WeaponId } from './types.js';
 export class Bot {
   private round = 0;
+  private roundStartedAt = 0;
   private random: { random: number };
   private target: string | null = null;
   private seenAt = 0;
@@ -33,12 +35,12 @@ export class Bot {
     const self = o.self;
     if (this.round !== o.round) {
       if (this.round !== 0) this.route = MAP.routes[Math.floor(nextRandom(this.random) * MAP.routes.length)]!.map(p => ({ ...p }));
-      this.round = o.round; this.target = null; this.lastClue = null; this.lastSound = -1;
+      this.round = o.round; this.roundStartedAt = o.time; this.target = null; this.lastClue = null; this.lastSound = -1;
       this.routeIndex = 0; this.path = []; this.goal = null; this.nextPathAt = 0;
     }
     if (self.hp <= 0 || o.phase !== 'live') return [];
     const supplied = (weapon: WeaponId) => self.weapons[weapon].ammo > 0 || self.weapons[weapon].reserve > 0;
-    const plan = this.squadSlot === undefined ? null : squadPlan(o, this.squadSlot, this.routeIndex);
+    const plan = this.squadSlot === undefined ? null : squadPlan(o, this.squadSlot, this.routeIndex, o.time - this.roundStartedAt);
     const visible = [...o.enemies].sort((a, b) => flatDistance(self.position, a.position) - flatDistance(self.position, b.position))[0];
     const canInteract = plan ? plan.interact : (o.bomb.planted && self.side === 'defend' && flatDistance(self.position, o.bomb.position) < 1.4) || (!o.bomb.planted && o.bomb.carrier === self.id && flatDistance(self.position, MAP.site) < 1.7);
     // A reached objective precedes optional switching and magazine top-ups.
@@ -58,6 +60,13 @@ export class Bot {
       this.lastSound = sound.id;
       // A sound is a last-known location, not a live reference to its producer.
       this.lastClue = { position: { ...sound.position }, time: sound.time };
+    }
+    const revealed = o.revealedEnemies?.length
+      ? [...o.revealedEnemies].sort((a, b) => flatDistance(self.position, a.position) - flatDistance(self.position, b.position))[0]
+      : undefined;
+    if (revealed) {
+      // Recon reveals provide legal tactical location clues for pathing/pre-aim only; firing still requires direct LOS in o.enemies.
+      this.lastClue = { position: { ...revealed.position }, time: o.time };
     }
     if (pursueObjective) {
       this.target = null;
@@ -93,8 +102,16 @@ export class Bot {
       return commands;
     }
     this.target = null;
-    let goal: Vec3;
     if (self.weapons[self.weapon].ammo < 5 && self.weapons[self.weapon].reserve > 0 && !self.reload) emit({ type: 'reload' });
+    let threwUtility = false;
+    if (plan?.utility && !self.reload && (self.utility?.[plan.utility.kind] ?? 0) > 0 && o.time >= (self.nextUtility ?? 0)) {
+      const throwAim = aimUtilityThrow(eye(self), plan.utility.target, plan.utility.kind);
+      if (throwAim) {
+        emit({ type: 'utility', kind: plan.utility.kind, yaw: throwAim.yaw, pitch: throwAim.pitch });
+        threwUtility = true;
+      }
+    }
+    let goal: Vec3;
     emit({ type: 'interact', held: false });
     if (plan) goal = plan.goal;
     else if (o.bomb.planted) goal = self.side === 'defend' ? o.bomb.position : { x: 0, y: 0, z: 9 };
@@ -106,18 +123,26 @@ export class Bot {
         goal = this.route[this.routeIndex]!;
       }
     } else goal = { x: 0, y: 0, z: 9.5 };
-    if (!this.goal || flatDistance(this.goal, goal) > 0.5 || o.time >= this.nextPathAt) {
+    const atGoal = flatDistance(self.position, goal) < 0.35;
+    if ((this.squadSlot === undefined || !atGoal) && (!this.goal || flatDistance(this.goal, goal) > 0.5 || o.time >= this.nextPathAt)) {
       this.path = this.nav.path(self.position, goal).slice(1); this.goal = { ...goal }; this.nextPathAt = o.time + SECOND;
     }
     while (this.path.length && flatDistance(self.position, this.path[0]!) < 0.2) this.path.shift();
     const waypoint = this.path[0];
-    if (!waypoint || flatDistance(self.position, goal) < 0.35) {
+    const focusPoint = plan?.lookAt ?? (revealed ? revealed.position : undefined);
+    if (!waypoint || atGoal) {
       emit({ type: 'move', x: 0, z: 0 });
-      emit({ type: 'aim', yaw: self.yaw + 0.02, pitch: 0 });
+      if (!threwUtility) {
+        if (focusPoint) emit({ type: 'aim', ...angles(eye(self), { ...focusPoint, y: eye(self).y }) });
+        else emit({ type: 'aim', yaw: self.yaw + 0.02, pitch: 0 });
+      }
     } else {
       const d = flatDistance(self.position, waypoint);
       emit({ type: 'move', x: (waypoint.x - self.position.x) / d, z: (waypoint.z - self.position.z) / d });
-      emit({ type: 'aim', ...angles(eye(self), { ...waypoint, y: eye(self).y }) });
+      if (!threwUtility) {
+        const aimTarget = focusPoint ?? waypoint;
+        emit({ type: 'aim', ...angles(eye(self), { ...aimTarget, y: eye(self).y }) });
+      }
     }
     return commands;
   }

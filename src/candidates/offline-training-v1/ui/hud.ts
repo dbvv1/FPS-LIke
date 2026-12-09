@@ -10,7 +10,7 @@ export class Hud {
   private lastHp = 100;
   private round = 0;
   constructor(private onStart: () => void, private onNext: () => void, private onRestart: () => void, private onMute: (on: boolean) => void, sensitivity: MouseSensitivity) {
-    element('hud').innerHTML = `<header class="topbar"><div class="brand">RELAY <b>YARD</b><span>单点攻防 / ORIGINAL FPS</span></div><div class="score"><b id="score-a">0</b><span id="round">回合 01</span><b id="score-d">0</b></div><button id="pause-button" title="暂停 (Esc)">Ⅱ</button></header><div class="objective"><span id="side">进攻</span><b id="timer">01:10</b><p id="goal">推进至信标区域 · 按住 E 安放</p></div><div id="crosshair"><i></i><i></i><i></i><i></i><span></span></div><div id="hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div id="shot-result" aria-live="off"></div><div id="hurt"></div><div id="interaction" hidden><span id="interaction-label"></span><progress id="progress" max="1" value="0"></progress></div><footer class="bottom"><div class="health"><span>生命</span><b id="hp">100</b><div><i id="hp-bar"></i></div></div><div class="hint" id="hint">WASD 移动 · V 冲刺 · Shift 静步 · Ctrl 蹲伏<br>鼠标射击 · R 换弹 · 1 / 2 切枪 · Esc 暂停</div><div class="ammo"><span id="weapon">RX-24 / 步枪</span><b id="ammo">24 <small>/ 72</small></b><em id="reload"></em><progress id="reload-progress" max="1" value="0" hidden></progress></div></footer>`;
+    element('hud').innerHTML = `<header class="topbar"><div class="brand">RELAY <b>YARD</b><span>单点攻防 / ORIGINAL FPS</span></div><div class="score"><b id="score-a">0</b><span id="round">回合 01</span><b id="score-d">0</b></div><button id="pause-button" title="暂停 (Esc)">Ⅱ</button></header><div class="objective"><span id="side">进攻</span><b id="timer">01:10</b><p id="goal">推进至信标区域 · 按住 E 安放</p></div><div id="crosshair"><i></i><i></i><i></i><i></i><span></span></div><div id="hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div id="shot-result" aria-live="off"></div><div id="hurt"></div><div id="interaction" hidden><span id="interaction-label"></span><progress id="progress" max="1" value="0"></progress></div><footer class="bottom"><div class="health"><span>生命</span><b id="hp">100</b><div><i id="hp-bar"></i></div></div><div class="center-hud"><div class="utility-bar" id="utility-bar"><div class="utility-slot" id="utility-smoke"><kbd>Q</kbd><span>烟雾</span><b id="utility-smoke-count">1</b><em id="utility-smoke-state">就绪</em></div><div class="utility-slot" id="utility-recon"><kbd>C</kbd><span>侦察</span><b id="utility-recon-count">1</b><em id="utility-recon-state">就绪</em></div></div><div class="hint" id="hint">WASD 移动 · V 冲刺 · Shift 静步 · Ctrl 蹲伏 · Q 烟雾 · C 侦察<br>鼠标射击 · R 换弹 · 1 / 2 切枪 · E 安放/拆除 · Esc 暂停</div></div><div class="ammo"><span id="weapon">RX-24 / 步枪</span><b id="ammo">24 <small>/ 72</small></b><em id="reload"></em><progress id="reload-progress" max="1" value="0" hidden></progress></div></footer>`;
     element('menu').innerHTML = `<div class="intro"><p class="eyebrow">FPS-LIKE · LOCAL PROTOTYPE</p><h1>RELAY<br><span>YARD.</span></h1><p class="subtitle">三条路线。一个目标。<br>在中继场的掩体之间，拿下这一回合。</p><div class="features"><span>01 <b>抵近信标</b></span><span>02 <b>安放 / 拆除</b></span><span>03 <b>交替攻防</b></span></div></div><div class="menu-card"><p id="menu-kicker">训练部署</p><h2 id="menu-title">准备进入中继场</h2><p id="menu-description">你与一名机器人对抗。先清理对手，或潜入目标点安放信标。每三回合换边。</p><label class="field">机器人难度<select id="difficulty"><option value="easy">入门 · 迟缓反应</option><option value="normal">标准 · 均衡瞄准</option><option value="hard">精锐 · 快速压枪</option></select></label><p class="field-note">修改难度后点击“重新开始”生效。</p><button class="primary" id="start">进入靶场 <span>→</span></button><button class="primary" id="next" hidden>下一回合 <span>→</span></button><div class="secondary"><button id="restart">重新开始</button><label><input id="audio" type="checkbox" checked>合成音效</label></div><div id="aim-settings-host"></div><p id="lock-error" role="status"></p><p class="footnote">点击后锁定鼠标 · Esc 退出锁定并暂停<br>桌面键盘与鼠标 · 原创程序化场景</p></div><div id="diagnostics" aria-hidden="true"><pre id="debug-state" hidden></pre></div>`;
     const settings = new SensitivityMenu(sensitivity, element('aim-settings-host'));
     const back = () => { if (!settings.back()) this.focusMenuAction(); };
@@ -100,6 +100,33 @@ export class Hud {
     }
     element('goal').textContent = goalText;
     element('hp').textContent = String(player.hp); element('hp-bar').style.width = `${player.hp}%`;
+
+    const charges = player.utility ?? { smoke: 1, recon: 1 };
+    const utilities = state.utilities ?? [];
+    const teamSmokes = utilities.filter(u => u.kind === 'smoke' && u.team === player.team && state.time < u.expiresAt);
+    const activeSmoke = teamSmokes.filter(u => u.activeAt <= state.time).sort((a, b) => b.expiresAt - a.expiresAt)[0];
+    const deployingSmoke = teamSmokes.find(u => state.time < u.activeAt);
+    element('utility-smoke-count').textContent = String(charges.smoke);
+    element('utility-smoke-state').textContent = activeSmoke
+      ? `封烟 ${Math.max(0, (activeSmoke.expiresAt - state.time) / SECOND).toFixed(1)}s`
+      : deployingSmoke
+        ? '展开中'
+        : charges.smoke > 0 ? '就绪' : '耗尽';
+    element('utility-smoke').dataset.state = activeSmoke ? 'active' : deployingSmoke ? 'deploying' : charges.smoke > 0 ? 'ready' : 'empty';
+
+    const teamRecons = utilities.filter(u => u.kind === 'recon' && u.team === player.team && state.time < u.expiresAt);
+    const activeRecon = teamRecons.filter(u => u.activeAt <= state.time).sort((a, b) => b.expiresAt - a.expiresAt)[0];
+    const deployingRecon = teamRecons.find(u => state.time < u.activeAt);
+    const revealedSet = new Set<string>();
+    for (const r of teamRecons) if (r.activeAt <= state.time) for (const id of r.revealedIds) revealedSet.add(id);
+    element('utility-recon-count').textContent = String(charges.recon);
+    element('utility-recon-state').textContent = activeRecon
+      ? `脉冲 ${Math.max(0, (activeRecon.expiresAt - state.time) / SECOND).toFixed(1)}s${revealedSet.size ? ` · 暴露 ${revealedSet.size}` : ''}`
+      : deployingRecon
+        ? '部署中'
+        : charges.recon > 0 ? '就绪' : '耗尽';
+    element('utility-recon').dataset.state = activeRecon ? 'active' : deployingRecon ? 'deploying' : charges.recon > 0 ? 'ready' : 'empty';
+
     const mag = player.weapons[player.weapon];
     element('weapon').textContent = player.weapon === 'rifle' ? 'RX-24 / 步枪' : 'PX-10 / 手枪';
     element('ammo').innerHTML = `${mag.ammo} <small>/ ${mag.reserve}</small>`;

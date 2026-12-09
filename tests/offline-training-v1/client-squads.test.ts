@@ -29,7 +29,7 @@ for(const ground of [false,true]) test(`actual offline squad client drives real 
  // Production Controls reads browser globals; only the DOM/clock boundary is synthetic.
  const originals=new Map(['window','document'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]));
  Object.defineProperty(globalThis,'window',{value:window,configurable:true});Object.defineProperty(globalThis,'document',{value:document,configurable:true});
- t.mock.method(performance,'now',()=>clock);
+ const nowMock=t.mock.method(performance,'now',()=>clock);
  class View{backend='canvas2d-cpu';info={};render(state:any,_actor:any,yaw:number,pitch:number){renderedAim={yaw,pitch};if(state===lastVisual)renderedInterpolated++;assert.ok(Number.isFinite(yaw));assert.ok(Number.isFinite(pitch));}reset(){}resize(){}dispose(){}}
  class Hud{difficulty='normal';constructor(a:()=>void,b:()=>void){start=a;next=b;}setBusy(){}menu(){}reset(){}update(){}message(){}}
  class Soundscape{enabled=true;async unlock(){}update(){}reset(){}dispose(){}}
@@ -87,6 +87,7 @@ for(const ground of [false,true]) test(`actual offline squad client drives real 
    assert.equal(created[0]!.state.round,round);assert.equal(created[0]!.state.phase,'over');
    assert.equal(created[0]!.state.actors.length,10);assert.equal(created[0]!.state.actors.find(a=>a.id==='player')!.side,round<=3?'attack':'defend');
    const current=(window as any).fpsClient.state().match;assert.equal(current.rounds.length,round);assert.equal(current.complete,round===6);
+   nowMock.mock.resetCalls();
    if(round<6){next();await new Promise(r=>setImmediate(r));}
  }
  const completed=(window as any).fpsClient.state().match;
@@ -121,6 +122,7 @@ for(const ground of [false,true]) test(`actual offline squad client drives real 
  assert.equal(currentPlayer().weapon,'rifle');assert.equal(currentPlayer().reload,null,'switch still cancels reload');
  t.diagnostic(JSON.stringify({movement:ground?'ground-v1':'baseline',rounds:completed.rounds.length,localShots:completed.shots,bots:botCommands.size,newMatchTick:fresh.tick,errors:errors.length}));
  }finally{
+   nowMock.mock.resetCalls();
    window.dispatchEvent(new Event('pagehide'));
    for(const [key,descriptor] of originals){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else Reflect.deleteProperty(globalThis,key);}
    for(const game of created)game.dispose();

@@ -3,6 +3,8 @@ export type Side = 'attack' | 'defend';
 export type Team = 'amber' | 'blue';
 export type WeaponId = 'rifle' | 'pistol';
 export type Difficulty = 'easy' | 'normal' | 'hard';
+export type UtilityKind = 'smoke' | 'recon';
+export type UtilityCharges = Record<UtilityKind, number>;
 export type Input = { x: number; z: number; walk: boolean; crouch: boolean; interact: boolean };
 export type Actor = {
   id: string; team: Team; side: Side; hp: number; position: Vec3;
@@ -14,6 +16,8 @@ export type Actor = {
   weapons: Record<WeaponId, { ammo: number; reserve: number; shots: number; lastShot: number }>;
   reload: { weapon: WeaponId; end: number } | null;
   nextShot: number; nextFootstep: number;
+  utility?: UtilityCharges;
+  nextUtility?: number;
   bot: Difficulty | null;
 };
 export type Command = { actorId: string; at?: number } & (
@@ -24,7 +28,29 @@ export type Command = { actorId: string; at?: number } & (
   | { type: 'reload' }
   | { type: 'switch'; weapon: WeaponId }
   | { type: 'interact'; held: boolean }
+  | { type: 'utility'; kind: UtilityKind; yaw: number; pitch: number }
 );
+export type UtilityInstance = {
+  id: number;
+  kind: UtilityKind;
+  actorId: string;
+  team: Team;
+  side: Side;
+  origin: Vec3;
+  position: Vec3;
+  center: Vec3;
+  radius: number;
+  thrownAt: number;
+  activeAt: number;
+  expiresAt: number;
+  revealedIds: string[];
+};
+export type UtilityStats = {
+  throws: Record<UtilityKind, number>;
+  losBlocked: number;
+  queuedShotsBlocked: number;
+  reconReveals: number;
+};
 export type RoundResult = { winner: Side; team: Team; reason: 'elimination' | 'timeout' | 'explosion' | 'defuse'; time: number };
 export type Sound = { id: number; actorId: string; position: Vec3; kind: 'shot' | 'step' | 'reload' | 'plant'; radius: number; time: number };
 export type ShotImpact = { origin: Vec3; end: Vec3; kind: 'actor' | 'world' | 'range'; killed: boolean };
@@ -36,8 +62,11 @@ export type GameState = {
   bomb: { carrier: string | null; position: Vec3; planted: boolean; explodeAt: number | null };
   interaction: { actorId: string; kind: 'plant' | 'defuse'; since: number } | null;
   result: RoundResult | null; shots: Shot[]; sounds: Sound[]; soundSequence: number;
+  utilities?: UtilityInstance[];
+  utilitySequence?: number;
+  utilityStats?: UtilityStats;
 };
-export type PlayerSpec = { id: string; team: Team; bot?: Difficulty; position?: Vec3 };
+export type PlayerSpec = { id: number extends never ? never : string; team: Team; bot?: Difficulty; position?: Vec3 };
 export type Rules = { roundTicks: number; plantTicks: number; defuseTicks: number; bombTicks: number; swapEvery: number };
 export const HZ = 60;
 export const SUBTICKS = 1000;
