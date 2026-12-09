@@ -1,11 +1,12 @@
+import { SPRINT_SPEED } from './reload.js';
 import type { Input } from './types.js';
 // Source-style order: ground friction, then acceleration along wish direction.
 // World units are provisionally metres; parameters are a project calibration, not a CS2 measurement.
-export const MOVEMENT = Object.freeze({ runSpeed: 4.5, walkSpeed: 2.3, crouchSpeed: 1.7, friction: 5.2, stopSpeed: 80 * 0.0254, acceleration: 5.5, accurateRatio: 0.34 });
+export const MOVEMENT = Object.freeze({ runSpeed: 4.5, sprintSpeed: SPRINT_SPEED, walkSpeed: 2.3, crouchSpeed: 1.7, friction: 5.2, stopSpeed: 80 * 0.0254, acceleration: 5.5, accurateRatio: 0.34 });
 export type Velocity = { x: number; z: number };
-export function groundMovement(initial: Velocity, input: Input, dt: number) {
+export function groundMovement(initial: Velocity, input: Input, dt: number, sprint = false) {
   const length = Math.hypot(input.x, input.z);
-  const wishSpeed = (input.crouch ? MOVEMENT.crouchSpeed : input.walk ? MOVEMENT.walkSpeed : MOVEMENT.runSpeed) * Math.min(1, length);
+  const wishSpeed = (input.crouch ? MOVEMENT.crouchSpeed : sprint ? MOVEMENT.sprintSpeed : input.walk ? MOVEMENT.walkSpeed : MOVEMENT.runSpeed) * Math.min(1, length);
   // While driving, use the same normalized friction/acceleration response at
   // each target speed. A fixed standing stop floor otherwise exceeds crouch
   // acceleration and erases it every tick. Released input keeps original drag.

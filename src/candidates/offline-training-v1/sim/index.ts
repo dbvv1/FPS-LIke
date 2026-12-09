@@ -6,4 +6,5 @@ export { eye } from './physics.js';
 export { MAP } from '../content/map.js';
 export { WEAPONS } from '../content/weapons.js';
 export { DIFFICULTIES } from '../content/difficulty.js';
+export * from './reload.js';
 export * from './types.js';

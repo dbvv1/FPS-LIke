@@ -158,7 +158,7 @@ test('dispose aborts owned fetch, muting stops active result voice, and partial 
 
 test('same-subtick canceled local reload audio is suppressed while surviving and remote reloads play once', async () => {
   const env = install();
-  const recipes = (['shot', 'reload-out', 'reload-in', 'bolt'] as Cue[]).flatMap(cue =>
+  const recipes = (['shot', 'reload-out', 'reload-in', 'reload-bolt', 'reload-ready'] as Cue[]).flatMap(cue =>
     (['rifle', 'pistol'] as const).map(weapon => ({ cue, samples: synthesize(cue, weapon, 48000) })));
   const classify = (started: Source[]) => started.map(s => {
     const samples = s.buffer!.samples!;
@@ -196,7 +196,7 @@ test('same-subtick canceled local reload audio is suppressed while surviving and
     sound.update(game.state, player(game), 0, []);
     assert.deepEqual(classify(Context.last.started), ['reload-out']);
     while (player(game).reload) { game.step(); sound.update(game.state, player(game), 0, []); }
-    assert.deepEqual(classify(Context.last.started), ['reload-out', 'reload-in', 'bolt']);
+    assert.deepEqual(classify(Context.last.started), ['reload-out', 'reload-in', 'reload-bolt', 'reload-ready']);
 
     // 3) Audible enemy reload remains unaffected.
     Context.last.started.length = 0;

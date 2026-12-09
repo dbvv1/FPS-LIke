@@ -3,13 +3,14 @@ import { SensitivityMenu } from './sensitivity-menu.js';
 import { WEAPONS } from '../content/weapons.js';
 import { localShotResult, weaponPose } from '../render/weapon.js';
 import { MAP } from '../content/map.js';
+import { getReloadSnapshot } from '../sim/reload.js';
 import { SECOND, type Actor, type GameState } from '../sim/types.js';
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 export class Hud {
   private lastHp = 100;
   private round = 0;
   constructor(private onStart: () => void, private onNext: () => void, private onRestart: () => void, private onMute: (on: boolean) => void, sensitivity: MouseSensitivity) {
-    element('hud').innerHTML = `<header class="topbar"><div class="brand">RELAY <b>YARD</b><span>单点攻防 / ORIGINAL FPS</span></div><div class="score"><b id="score-a">0</b><span id="round">回合 01</span><b id="score-d">0</b></div><button id="pause-button" title="暂停 (Esc)">Ⅱ</button></header><div class="objective"><span id="side">进攻</span><b id="timer">01:10</b><p id="goal">推进至信标区域 · 按住 E 安放</p></div><div id="crosshair"><i></i><i></i><i></i><i></i><span></span></div><div id="hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div id="shot-result" aria-live="off"></div><div id="hurt"></div><div id="interaction" hidden><span id="interaction-label"></span><progress id="progress" max="1" value="0"></progress></div><footer class="bottom"><div class="health"><span>生命</span><b id="hp">100</b><div><i id="hp-bar"></i></div></div><div class="hint" id="hint">WASD 移动 · Shift 静步 · Ctrl 蹲伏<br>鼠标射击 · R 换弹 · 1 / 2 切枪 · Esc 暂停</div><div class="ammo"><span id="weapon">RX-24 / 步枪</span><b id="ammo">24 <small>/ 72</small></b><em id="reload"></em><progress id="reload-progress" max="1" value="0" hidden></progress></div></footer>`;
+    element('hud').innerHTML = `<header class="topbar"><div class="brand">RELAY <b>YARD</b><span>单点攻防 / ORIGINAL FPS</span></div><div class="score"><b id="score-a">0</b><span id="round">回合 01</span><b id="score-d">0</b></div><button id="pause-button" title="暂停 (Esc)">Ⅱ</button></header><div class="objective"><span id="side">进攻</span><b id="timer">01:10</b><p id="goal">推进至信标区域 · 按住 E 安放</p></div><div id="crosshair"><i></i><i></i><i></i><i></i><span></span></div><div id="hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div id="shot-result" aria-live="off"></div><div id="hurt"></div><div id="interaction" hidden><span id="interaction-label"></span><progress id="progress" max="1" value="0"></progress></div><footer class="bottom"><div class="health"><span>生命</span><b id="hp">100</b><div><i id="hp-bar"></i></div></div><div class="hint" id="hint">WASD 移动 · V 冲刺 · Shift 静步 · Ctrl 蹲伏<br>鼠标射击 · R 换弹 · 1 / 2 切枪 · Esc 暂停</div><div class="ammo"><span id="weapon">RX-24 / 步枪</span><b id="ammo">24 <small>/ 72</small></b><em id="reload"></em><progress id="reload-progress" max="1" value="0" hidden></progress></div></footer>`;
     element('menu').innerHTML = `<div class="intro"><p class="eyebrow">FPS-LIKE · LOCAL PROTOTYPE</p><h1>RELAY<br><span>YARD.</span></h1><p class="subtitle">三条路线。一个目标。<br>在中继场的掩体之间，拿下这一回合。</p><div class="features"><span>01 <b>抵近信标</b></span><span>02 <b>安放 / 拆除</b></span><span>03 <b>交替攻防</b></span></div></div><div class="menu-card"><p id="menu-kicker">训练部署</p><h2 id="menu-title">准备进入中继场</h2><p id="menu-description">你与一名机器人对抗。先清理对手，或潜入目标点安放信标。每三回合换边。</p><label class="field">机器人难度<select id="difficulty"><option value="easy">入门 · 迟缓反应</option><option value="normal">标准 · 均衡瞄准</option><option value="hard">精锐 · 快速压枪</option></select></label><p class="field-note">修改难度后点击“重新开始”生效。</p><button class="primary" id="start">进入靶场 <span>→</span></button><button class="primary" id="next" hidden>下一回合 <span>→</span></button><div class="secondary"><button id="restart">重新开始</button><label><input id="audio" type="checkbox" checked>合成音效</label></div><div id="aim-settings-host"></div><p id="lock-error" role="status"></p><p class="footnote">点击后锁定鼠标 · Esc 退出锁定并暂停<br>桌面键盘与鼠标 · 原创程序化场景</p></div><div id="diagnostics" aria-hidden="true"><pre id="debug-state" hidden></pre></div>`;
     const settings = new SensitivityMenu(sensitivity, element('aim-settings-host'));
     const back = () => { if (!settings.back()) this.focusMenuAction(); };
@@ -60,7 +61,9 @@ export class Hud {
     const alive = player.hp > 0;
     // A settled round or defeated player keeps its last snapshot; it must not promise a reload or action can finish.
     const canAct = state.phase === 'live' && alive;
-    const reloading = canAct && !!player.reload;
+    const reload = canAct ? getReloadSnapshot(player.reload, state.time) : null;
+    const sprinting = canAct && !!player.sprint;
+    const sprintRecovering = canAct && !player.sprint && player.sprintRecoverUntil !== undefined && player.sprintRecoverUntil > state.time;
     const result = localShotResult(state, player), pose = weaponPose(state, player);
     const resultVisible = !!result && result.kind !== 'miss' && result.age < (result.kind === 'kill' ? .8 : .32);
     element('hitmarker').classList.toggle('show', resultVisible);
@@ -69,8 +72,8 @@ export class Hud {
     element('shot-result').dataset.kind = result?.kind ?? '';
     element('crosshair').hidden = !alive; element('hint').hidden = !alive;
     const moving = Math.hypot(player.input.x, player.input.z) > .01;
-    element('crosshair').style.setProperty('--spread', `${5 + pose.kick * 9 + (moving ? 10 : 0)}px`);
-    element('crosshair').classList.toggle('reloading', reloading);
+    element('crosshair').style.setProperty('--spread', `${5 + pose.kick * 9 + (moving ? 10 : 0) + (sprinting ? 6 : 0)}px`);
+    element('crosshair').classList.toggle('reloading', !!reload || sprinting);
     if (player.hp < this.lastHp) { element('hurt').classList.remove('flash'); void element('hurt').offsetWidth; element('hurt').classList.add('flash'); }
     this.lastHp = player.hp;
     element('score-a').textContent = String(state.score.amber); element('score-d').textContent = String(state.score.blue);
@@ -100,7 +103,7 @@ export class Hud {
     const mag = player.weapons[player.weapon];
     element('weapon').textContent = player.weapon === 'rifle' ? 'RX-24 / 步枪' : 'PX-10 / 手枪';
     element('ammo').innerHTML = `${mag.ammo} <small>/ ${mag.reserve}</small>`;
-    const remainingReload = player.reload ? Math.max(0, (player.reload.end - state.time) / SECOND) : 0;
+    const remainingReload = reload ? reload.remainingSubticks / SECOND : 0;
     const lowAmmo = mag.ammo <= WEAPONS[player.weapon].magazine * .2;
     let ammoHint = lowAmmo ? mag.reserve > 0 ? mag.ammo === 0 ? '弹匣已空 · R 换弹' : '弹药偏低 · R 换弹' : '备用弹药耗尽' : '';
     if (mag.ammo === 0 && mag.reserve === 0) {
@@ -108,10 +111,18 @@ export class Hud {
       const switchHint = alternative === 'rifle' ? '1 切换步枪' : '2 切换手枪';
       ammoHint = backup.ammo > 0 ? `弹药耗尽 · ${switchHint}` : backup.reserve > 0 ? `弹药耗尽 · ${switchHint}后 R 换弹` : '双武器弹药耗尽';
     }
-    element('reload').textContent = !canAct ? '' : reloading ? `${pose.progress < .3 ? '退出弹匣' : pose.progress < .76 ? '装入弹匣' : '闭锁复位'} · ${remainingReload.toFixed(1)}s` : ammoHint;
+    element('reload').textContent = !canAct
+      ? ''
+      : reload
+        ? `${reload.hudLabel} · ${reload.percent}% · ${remainingReload.toFixed(1)}s`
+        : sprinting
+          ? '战术冲刺 · 松开 V 举枪'
+          : sprintRecovering
+            ? '举枪归位中'
+            : ammoHint;
     element('ammo').classList.toggle('low', lowAmmo);
-    element('reload-progress').hidden = !reloading;
-    element<HTMLProgressElement>('reload-progress').value = reloading ? pose.progress : 0;
+    element('reload-progress').hidden = !reload;
+    element<HTMLProgressElement>('reload-progress').value = reload?.progress ?? 0;
     const interaction = canAct && state.interaction?.actorId === player.id ? state.interaction : null;
     element('interaction').hidden = !interaction;
     if (interaction) {

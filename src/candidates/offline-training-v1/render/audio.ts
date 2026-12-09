@@ -1,6 +1,6 @@
-import { WEAPONS } from '../content/weapons.js';
-import { SUBTICKS, type Actor, type GameState, type WeaponId } from '../sim/types.js';
-import { localShotResult, weaponPose } from './weapon.js';
+import { getReloadSnapshot, RELOAD_STAGES, RELOAD_STAGE_META } from '../sim/reload.js';
+import type { Actor, GameState, WeaponId } from '../sim/types.js';
+import { localShotResult } from './weapon.js';
 import { synthesize, type Cue } from './synth.js';
 import { resultAudioPolicyFromSearch, resultCueUrls, settledResultCue, type ResultAudioPolicy, type ResultCue } from './result-audio.js';
 
@@ -10,9 +10,11 @@ export class Soundscape {
   private shotCount = 0;
   private round = 0;
   private reloadEnd: number | null = null;
-  private reloadStage = 0;
+  private reloadWeapon: WeaponId | null = null;
+  private reloadStage = -1;
   private buffers = new Map<string, AudioBuffer>();
   private voices = new Set<AudioBufferSourceNode>();
+  private reloadVoices = new Set<AudioBufferSourceNode>();
   private active = true;
   private disposed = false;
   private resultSeen: string | null = null;
@@ -21,6 +23,7 @@ export class Soundscape {
   private resultAbort: AbortController | null = null;
   private resultLoadFailed = false;
   private resultDecision: 'none' | 'inactive' | 'not-ready' | 'combat' | 'played' = 'none';
+  readonly history: { cue: Cue; weapon: WeaponId; time: number }[] = [];
 
   constructor(private readonly resultPolicy: ResultAudioPolicy = resultAudioPolicyFromSearch(globalThis.location?.search ?? '')) {}
 
@@ -30,7 +33,11 @@ export class Soundscape {
   get enabled() { return this.active; }
   set enabled(value: boolean) {
     this.active = value;
-    if (!value) { for (const voice of this.voices) voice.stop(); this.voices.clear(); }
+    if (!value) {
+      for (const voice of this.voices) voice.stop();
+      this.voices.clear();
+      this.reloadVoices.clear();
+    }
   }
   async unlock() {
     if (!this.enabled || this.disposed) return;
@@ -50,16 +57,21 @@ export class Soundscape {
     const fresh = state.sounds.filter(s => s.id > this.lastSound);
     const ownNewShots = state.shots.slice(this.shotCount).filter(s => s.actorId === player.id);
     this.lastSound = state.soundSequence - 1; this.shotCount = state.shots.length;
-    const pose = weaponPose(state, player);
-    const previousEnd = this.reloadEnd, previousStage = this.reloadStage;
-    this.reloadEnd = player.reload?.end ?? null;
-    this.reloadStage = player.reload ? pose.progress >= .78 ? 2 : pose.progress >= .56 ? 1 : 0 : 0;
-    const reloadStart = player.reload ? player.reload.end - WEAPONS[player.reload.weapon].reload * SUBTICKS : null;
+    const snap = state.phase === 'live' && player.hp > 0 ? getReloadSnapshot(player.reload, state.time) : null;
+    const previousEnd = this.reloadEnd, previousWeapon = this.reloadWeapon, previousStage = this.reloadStage;
+    const interrupted = previousEnd !== null && state.time < previousEnd && (!snap || snap.end !== previousEnd || snap.weapon !== previousWeapon);
+    if (interrupted) {
+      for (const voice of this.reloadVoices) voice.stop();
+      this.reloadVoices.clear();
+    }
+    this.reloadEnd = snap?.end ?? null;
+    this.reloadWeapon = snap?.weapon ?? null;
+    this.reloadStage = snap?.stageIndex ?? -1;
     // Several commands can cancel and restart a reload before one audio update,
     // even at the same sub-tick. Only the last event for the surviving reload
     // may start local audio; canceled events must not sound on the new weapon.
-    const ownReloadEvent = player.hp > 0
-      ? [...fresh].reverse().find(event => event.actorId === player.id && event.kind === 'reload' && event.time === reloadStart)
+    const ownReloadEvent = snap
+      ? [...fresh].reverse().find(event => event.actorId === player.id && event.kind === 'reload' && event.time === snap.start)
       : undefined;
     if (!this.enabled || !this.context || this.context.state !== 'running') {
       if (freshResult) this.resultDecision = 'inactive';
@@ -67,21 +79,26 @@ export class Soundscape {
     }
     for (const event of fresh) {
       if (event.actorId !== player.id && !audibleIds.includes(event.id)) continue;
-      const d = Math.hypot(event.position.x - player.position.x, event.position.z - player.position.z);
-      if (d > event.radius) continue;
       const self = event.actorId === player.id;
       if (self && event.kind === 'reload' && event.id !== ownReloadEvent?.id) continue;
+      const d = Math.hypot(event.position.x - player.position.x, event.position.z - player.position.z);
+      if (d > event.radius) continue;
       const volume = (self ? event.kind === 'shot' ? .35 : .22 : .15) * Math.max(0, 1 - d / event.radius);
       const angle = Math.atan2(event.position.x - player.position.x, event.position.z - player.position.z) - yaw;
       const weapon = state.shots.find(s => s.actorId === event.actorId && s.time === event.time)?.weapon ?? state.actors.find(a => a.id === event.actorId)?.weapon ?? 'rifle';
-      this.play(event.kind === 'reload' ? 'reload-out' : event.kind, weapon, volume, self ? 0 : Math.sin(angle));
+      this.play(event.kind === 'reload' ? 'reload-out' : event.kind, weapon, volume, self ? 0 : Math.sin(angle), state.time, self && event.kind === 'reload');
     }
-    if (player.hp > 0 && player.reload && previousEnd === this.reloadEnd && this.reloadStage > previousStage) {
-      this.play(this.reloadStage === 1 ? 'reload-in' : 'bolt', player.weapon, .19, 0);
+    if (snap && previousEnd === snap.end && previousWeapon === snap.weapon && snap.stageIndex > previousStage) {
+      for (let stage = Math.max(1, previousStage + 1) as 1 | 2 | 3; stage <= snap.stageIndex; stage = (stage + 1) as 1 | 2 | 3) {
+        const cue = RELOAD_STAGE_META[RELOAD_STAGES[stage]!].cue;
+        this.play(cue, snap.weapon, stage === 3 ? .15 : .19, 0, state.time, true);
+      }
     }
     for (const shot of ownNewShots) {
       const resultShot = localShotResult(state, player, shot);
-      if (resultShot && ['body', 'head', 'kill'].includes(resultShot.kind)) this.play(resultShot.kind === 'body' ? 'hit' : resultShot.kind as 'head' | 'kill', player.weapon, .12, 0);
+      if (resultShot && ['body', 'head', 'kill'].includes(resultShot.kind)) {
+        this.play(resultShot.kind === 'body' ? 'hit' : resultShot.kind as 'head' | 'kill', player.weapon, .12, 0, state.time, false);
+      }
     }
     if (freshResult) this.playResult(freshResult.cue);
   }
@@ -126,15 +143,41 @@ export class Soundscape {
       gain?.disconnect(); this.resultDecision = 'inactive';
     }
   }
-  private play(cue: Cue, weapon: WeaponId, volume: number, pan: number) {
+  private play(cue: Cue, weapon: WeaponId, volume: number, pan: number, simTime: number, localReload: boolean) {
     const c = this.context!, key = `${cue}:${weapon}`;
     let buffer = this.buffers.get(key);
-    if (!buffer) { const samples = synthesize(cue, weapon, c.sampleRate); buffer = c.createBuffer(1, samples.length, c.sampleRate); buffer.copyToChannel(samples, 0); this.buffers.set(key, buffer); }
+    if (!buffer) {
+      const samples = synthesize(cue, weapon, c.sampleRate);
+      buffer = c.createBuffer(1, samples.length, c.sampleRate);
+      buffer.copyToChannel(samples, 0);
+      this.buffers.set(key, buffer);
+    }
     const source = c.createBufferSource(), gain = c.createGain(), panner = c.createStereoPanner();
     source.buffer = buffer; gain.gain.value = volume; panner.pan.value = pan;
-    source.connect(gain).connect(panner).connect(c.destination); this.voices.add(source);
-    source.onended = () => { this.voices.delete(source); source.disconnect(); gain.disconnect(); panner.disconnect(); }; source.start();
+    source.connect(gain).connect(panner).connect(c.destination);
+    this.voices.add(source);
+    if (localReload) this.reloadVoices.add(source);
+    this.history.push({ cue, weapon, time: simTime });
+    source.onended = () => {
+      this.voices.delete(source);
+      this.reloadVoices.delete(source);
+      source.disconnect(); gain.disconnect(); panner.disconnect();
+    };
+    source.start();
   }
-  reset() { for (const voice of this.voices) voice.stop(); this.voices.clear(); this.lastSound = -1; this.shotCount = 0; this.reloadEnd = null; this.reloadStage = 0; this.resultSeen = null; this.resultDecision = 'none'; }
-  dispose() { if (this.disposed) return; this.disposed = true; this.resultAbort?.abort(); this.resultAbort = null; this.reset(); this.buffers.clear(); this.resultBuffers.clear(); void this.context?.close().catch(() => {}); this.context = null; }
+  reset() {
+    for (const voice of this.voices) voice.stop();
+    this.voices.clear();
+    this.reloadVoices.clear();
+    this.history.length = 0;
+    this.lastSound = -1; this.shotCount = 0; this.reloadEnd = null; this.reloadWeapon = null; this.reloadStage = -1;
+    this.resultSeen = null; this.resultDecision = 'none';
+  }
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.resultAbort?.abort(); this.resultAbort = null;
+    this.reset(); this.buffers.clear(); this.resultBuffers.clear();
+    void this.context?.close().catch(() => {}); this.context = null;
+  }
 }

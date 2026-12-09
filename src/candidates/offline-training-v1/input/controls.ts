@@ -12,6 +12,7 @@ export class Controls {
   private held = new Set<string>();
   private queue: Queued[] = [];
   private triggerHeld = false;
+  private sprinting = false;
   private requestPending = false;
   private promisePending = false;
   private rawAttempt = false;
@@ -98,15 +99,21 @@ export class Controls {
     document.addEventListener('keydown', e => {
       if (e.code === 'Escape' && (this.locked || this.requestPending)) { this.pause(); return; }
       if (!this.isActivelyLocked() || e.repeat) return;
-      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'KeyE', 'KeyR', 'Digit1', 'Digit2', 'Space'].includes(e.code)) e.preventDefault();
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyV', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'KeyE', 'KeyR', 'Digit1', 'Digit2', 'Space'].includes(e.code)) e.preventDefault();
       this.held.add(e.code);
       if (e.code === 'KeyR') this.add({ type: 'reload' });
       else if (e.code === 'Digit1' || e.code === 'Digit2') this.add({ type: 'switch', weapon: e.code === 'Digit1' ? 'rifle' : 'pistol' });
+      else if (e.code === 'KeyV') { this.sprinting = true; this.add({ type: 'sprint', active: true }); }
       else { this.move(); if (e.code === 'KeyE') this.add({ type: 'interact', held: true }); }
     }, { signal });
     document.addEventListener('keyup', e => {
       if (!this.isActivelyLocked()) { this.held.delete(e.code); return; }
-      this.held.delete(e.code); this.move();
+      this.held.delete(e.code);
+      if (e.code === 'KeyV') {
+        if (this.sprinting) { this.sprinting = false; this.add({ type: 'sprint', active: false }); }
+        return;
+      }
+      this.move();
       if (e.code === 'KeyE') this.add({ type: 'interact', held: false });
     }, { signal });
     canvas.addEventListener('mousedown', e => {
@@ -218,19 +225,20 @@ export class Controls {
   commands(actor: Actor, start: number, end: number, simTime: number): Command[] {
     const result: Command[] = [];
     const at = (time: number) => Math.max(0, Math.min(999, Math.floor((time - start) / (end - start) * 1000)));
-    const due = Math.max(0, actor.nextShot - simTime);
+    const due = Math.max(0, actor.nextShot - simTime, (actor.sprintRecoverUntil ?? 0) - simTime);
     if (this.isActivelyLocked() && !this.pointerDownWhileUnlocked && actor.weapon === 'rifle' && due < 1000) {
       const shotTime = start + (end - start) * due / 1000;
-      let held = this.triggerHeld, yaw = actor.yaw, pitch = actor.pitch, pressedAtDue = false;
+      let held = this.triggerHeld, sprinting = !!actor.sprint, yaw = actor.yaw, pitch = actor.pitch, pressedAtDue = false;
       // Replay trigger edges at the shot's time, not the latest DOM state. A
       // release received before a catch-up tick must not erase an earlier shot.
       for (const q of this.queue) {
         if (q.time > shotTime) break;
         if (q.action.type === 'trigger') held = q.action.held;
+        else if (q.action.type === 'sprint') sprinting = q.action.active;
         else if (q.action.type === 'aim') { yaw = q.action.yaw; pitch = q.action.pitch; }
         else if (q.action.type === 'shoot' && at(q.time) === due) pressedAtDue = true;
       }
-      if (held && !pressedAtDue) result.push({ actorId: actor.id, type: 'shoot', yaw, pitch, at: due });
+      if (held && !sprinting && !pressedAtDue) result.push({ actorId: actor.id, type: 'shoot', yaw, pitch, at: due });
     }
     let consumed = 0;
     for (const q of this.queue) {
@@ -252,9 +260,9 @@ export class Controls {
       const action = queued.action;
       if (action.type === 'trigger') this.triggerHeld = action.held;
       else {
-        // A later weapon selection cancels prior weapon-specific intents.
-        // Never replay an old pistol click/reload against the final rifle.
-        if (action.type === 'switch') { continuous.delete('shoot'); continuous.delete('reload'); }
+        // A later weapon selection or sprint entry cancels prior weapon-specific intents.
+        // Never replay an old pistol click/reload against the final rifle or active sprint.
+        if (action.type === 'switch' || (action.type === 'sprint' && action.active)) { continuous.delete('shoot'); continuous.delete('reload'); }
         continuous.set(action.type, queued);
       }
       consumed++;
@@ -263,8 +271,11 @@ export class Controls {
     this.queue.splice(0, consumed, ...carried);
   }
   clear() {
+    const wasSprinting = this.sprinting;
+    this.sprinting = false;
     this.held.clear(); this.shooting = false; this.triggerHeld = false; this.queue = [];
     this.add({ type: 'move', x: 0, z: 0, walk: false, crouch: false }); this.add({ type: 'interact', held: false });
+    if (wasSprinting) this.add({ type: 'sprint', active: false });
   }
   reset(actor: Actor) {
     this.yaw = actor.yaw; this.pitch = actor.pitch;

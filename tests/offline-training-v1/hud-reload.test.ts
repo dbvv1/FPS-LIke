@@ -76,7 +76,7 @@ for (const weapon of ['rifle', 'pistol'] as const satisfies readonly WeaponId[])
       assert.equal(live.phase, 'live');
       assert.ok(live.actors.find(a => a.id === 'player')!.reload);
       const active = hud.update(live);
-      assert.match(active.text, /退出弹匣.*s/);
+      assert.match(active.text, /卸匣 1\/4 · \d+% · \d+\.\ds/);
       assert.equal(active.hidden, false);
       assert.equal(active.reloading, true);
       assert.ok(active.progress > 0);
@@ -85,12 +85,15 @@ for (const weapon of ['rifle', 'pistol'] as const satisfies readonly WeaponId[])
       while (game.state.phase === 'live') game.step();
       const ended = game.state;
       assert.equal(ended.result?.reason, 'timeout');
-      assert.ok(ended.actors.find(a => a.id === 'player')!.reload, 'the frozen reload really remains');
+      assert.equal(ended.actors.find(a => a.id === 'player')!.reload, null, 'round settlement clears in-flight reload');
       const hash = game.stateHash;
       const terminal = hud.update(ended);
       t.diagnostic(JSON.stringify({ weapon, tick: ended.tick, time: ended.time, phase: ended.phase, hash, active, terminal }));
       assert.deepEqual(terminal, cleared);
-      assert.deepEqual(hud.update(ended, 20_000), cleared, 'wall time cannot revive a terminal cue');
+      // Defense-in-depth: even if a frozen terminal snapshot carries a non-null reload field, HUD suppresses it.
+      const frozenReloadState = structuredClone(ended);
+      frozenReloadState.actors.find(a => a.id === 'player')!.reload = { weapon, end: ended.time + 50_000 };
+      assert.deepEqual(hud.update(frozenReloadState, 20_000), cleared, 'wall time or frozen snapshot cannot revive a terminal cue');
       game.step();
       assert.equal(game.stateHash, hash, 'terminal simulation stays frozen');
 

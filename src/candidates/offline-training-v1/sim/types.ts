@@ -7,6 +7,9 @@ export type Input = { x: number; z: number; walk: boolean; crouch: boolean; inte
 export type Actor = {
   id: string; team: Team; side: Side; hp: number; position: Vec3;
   velocity?: { x: number; z: number };
+  sprint?: boolean;
+  sprintRecoverUntil?: number;
+  switchUntil?: number;
   yaw: number; pitch: number; input: Input; weapon: WeaponId;
   weapons: Record<WeaponId, { ammo: number; reserve: number; shots: number; lastShot: number }>;
   reload: { weapon: WeaponId; end: number } | null;
@@ -14,7 +17,8 @@ export type Actor = {
   bot: Difficulty | null;
 };
 export type Command = { actorId: string; at?: number } & (
-  | { type: 'move'; x: number; z: number; walk?: boolean; crouch?: boolean }
+  | { type: 'move'; x: number; z: number; walk?: boolean; crouch?: boolean; sprint?: boolean }
+  | { type: 'sprint'; active: boolean }
   | { type: 'aim'; yaw: number; pitch: number }
   | { type: 'shoot'; yaw: number; pitch: number; targetId?: string }
   | { type: 'reload' }

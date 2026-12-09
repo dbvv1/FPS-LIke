@@ -1,10 +1,11 @@
 import { groundMovement, movementPenalty } from './movement.js';
+import { beginReload, canActorFire, canStartReload, commitReloadIfDue, interruptReload, SPRINT_RAISE_TICKS, SPRINT_SPEED, SWITCH_RAISE_TICKS } from './reload.js';
 import { squadSpawn } from './squads.js';
 import { MAP } from '../content/map.js';
 import { WEAPONS } from '../content/weapons.js';
 import { distance, flatDistance, hash, nextRandom } from './math.js';
 import { Physics, eye, initPhysics } from './physics.js';
-import { SECOND, SUBTICKS, type Actor, type Command, type GameState, type PlayerSpec, type Rules, type Side, type Sound, type Team, type Vec3, type WeaponId } from './types.js';
+import { SECOND, SUBTICKS, type Actor, type Command, type GameState, type PlayerSpec, type Rules, type Side, type Sound, type Team, type Vec3 } from './types.js';
 export const DEFAULT_RULES: Readonly<Rules> = Object.freeze({ roundTicks: 60 * 70, plantTicks: 60 * 3, defuseTicks: 60 * 5, bombTicks: 60 * 25, swapEvery: 3 });
 export type GameOptions = { formation?: 'squads-v1'; movement?: 'ground-v1' };
 export type VisibleEnemy = Pick<Actor, 'id' | 'team' | 'side' | 'position'> & { crouch: boolean };
@@ -54,7 +55,11 @@ export class Game {
   get stateHash() {
     // Preserve the v1 gameplay replay hash. Presentation facts are derived from the
     // same trace, not input/state used by future gameplay, and are excluded.
-    const state = { ...this.current, shots: this.current.shots.map(({ impact: _impact, ...shot }) => shot) };
+    const state = {
+      ...this.current,
+      actors: this.current.actors.map(({ switchUntil: _switchUntil, ...actor }) => actor),
+      shots: this.current.shots.map(({ impact: _impact, ...shot }) => shot),
+    };
     return hash({ state, rules: this.rules, ...((this.options.formation || this.options.movement) ? { options: this.options } : {}) });
   }
   private resetActors() {
@@ -104,7 +109,9 @@ export class Game {
     if (!c || typeof c !== 'object' || !this.current.actors.some(a => a.id === c.actorId)) throw new Error('Unknown actor');
     if (!Number.isInteger(c.at ?? 0) || (c.at ?? 0) < 0 || (c.at ?? 0) >= SUBTICKS) throw new Error('at must be an integer sub-tick in [0,999]');
     if (c.type === 'move') {
-      if (![c.x, c.z].every(Number.isFinite) || (c.walk !== undefined && typeof c.walk !== 'boolean') || (c.crouch !== undefined && typeof c.crouch !== 'boolean')) throw new Error('Invalid movement');
+      if (![c.x, c.z].every(Number.isFinite) || (c.walk !== undefined && typeof c.walk !== 'boolean') || (c.crouch !== undefined && typeof c.crouch !== 'boolean') || (c.sprint !== undefined && typeof c.sprint !== 'boolean')) throw new Error('Invalid movement');
+    } else if (c.type === 'sprint') {
+      if (typeof c.active !== 'boolean') throw new Error('Invalid sprint');
     } else if (c.type === 'aim' || c.type === 'shoot') {
       if (![c.yaw, c.pitch].every(Number.isFinite) || Math.abs(c.pitch) > Math.PI / 2) throw new Error('Invalid view angles');
     } else if (c.type === 'switch') {
@@ -112,6 +119,19 @@ export class Game {
     } else if (c.type === 'interact') {
       if (typeof c.held !== 'boolean') throw new Error('Invalid interaction');
     } else if (c.type !== 'reload') throw new Error('Unknown command type');
+  }
+  private setSprint(actor: Actor, active: boolean) {
+    if (active) {
+      interruptReload(actor);
+      actor.input.interact = false;
+      actor.sprint = true;
+      delete actor.sprintRecoverUntil;
+    } else if (actor.sprint) {
+      delete actor.sprint;
+      const readyAt = Math.max(actor.sprintRecoverUntil ?? 0, this.current.time + SPRINT_RAISE_TICKS * SUBTICKS);
+      actor.sprintRecoverUntil = readyAt;
+      actor.nextShot = Math.max(actor.nextShot, readyAt);
+    }
   }
   private command(c: Command) {
     const actor = this.current.actors.find(a => a.id === c.actorId)!;
@@ -121,22 +141,39 @@ export class Game {
       actor.input.x = c.x / scale; actor.input.z = c.z / scale;
       actor.input.walk = c.walk ?? false;
       actor.input.crouch = (c.crouch ?? false) || (actor.input.crouch && !this.physics.canStand(actor));
+      if (c.sprint !== undefined) this.setSprint(actor, c.sprint);
       this.physics.sync(actor);
+    } else if (c.type === 'sprint') {
+      this.setSprint(actor, c.active);
     } else if (c.type === 'aim') { actor.yaw = c.yaw; actor.pitch = c.pitch; }
-    else if (c.type === 'switch') { if (c.weapon !== actor.weapon) { actor.weapon = c.weapon; actor.reload = null; actor.input.interact = false; actor.nextShot = Math.max(actor.nextShot, this.current.time + 12 * SUBTICKS); } }
+    else if (c.type === 'switch') {
+      if (c.weapon !== actor.weapon) {
+        actor.weapon = c.weapon;
+        interruptReload(actor);
+        actor.input.interact = false;
+        const readyAt = this.current.time + SWITCH_RAISE_TICKS * SUBTICKS;
+        actor.nextShot = Math.max(actor.nextShot, readyAt);
+        actor.switchUntil = readyAt;
+      }
+    }
     else if (c.type === 'reload') {
-      const mag = actor.weapons[actor.weapon];
-      if (!actor.reload && mag.ammo < WEAPONS[actor.weapon].magazine && mag.reserve > 0) {
-        actor.reload = { weapon: actor.weapon, end: this.current.time + WEAPONS[actor.weapon].reload * SUBTICKS };
+      if (canStartReload(actor)) {
+        actor.reload = beginReload(actor.weapon, this.current.time);
         actor.input.interact = false; this.sound(actor, 'reload', 9);
       }
-    } else if (c.type === 'interact') actor.input.interact = c.held;
+    } else if (c.type === 'interact') {
+      actor.input.interact = c.held;
+      if (c.held) {
+        if (actor.sprint) this.setSprint(actor, false);
+        interruptReload(actor);
+      }
+    }
     else if (c.type === 'shoot') this.shoot(actor, c.yaw, c.pitch, c.targetId);
   }
   private shoot(actor: Actor, yaw: number, pitch: number, targetId?: string) {
     const now = this.current.time, weapon = WEAPONS[actor.weapon], mag = actor.weapons[actor.weapon];
     actor.yaw = yaw; actor.pitch = pitch;
-    if (actor.reload || now < actor.nextShot || mag.ammo <= 0) return;
+    if (!canActorFire(actor, now)) return;
     const target = this.current.actors.find(a => a.id === targetId);
     // Revalidate a bot's queued target after earlier same-frame actions; players can still shoot blind.
     if ((actor.bot || targetId !== undefined) && (!target || target.hp <= 0 || !this.physics.visible(actor, target))) return;
@@ -155,7 +192,8 @@ export class Game {
     if (hit) {
       hit.actor.hp = Math.max(0, hit.actor.hp - damage);
       if (hit.actor.hp === 0) {
-        hit.actor.reload = null; hit.actor.input.interact = false;
+        interruptReload(hit.actor); hit.actor.input.interact = false;
+        delete hit.actor.sprint; delete hit.actor.sprintRecoverUntil; delete hit.actor.switchUntil;
         if (this.current.bomb.carrier === hit.actor.id) { this.current.bomb.carrier = null; this.current.bomb.position = { ...hit.actor.position }; }
         this.physics.sync(hit.actor);
       }
@@ -171,7 +209,11 @@ export class Game {
       this.settle();
       if (this.current.phase !== 'live') break;
       let end = to;
-      for (const actor of this.current.actors) if (actor.reload) end = Math.min(end, actor.reload.end);
+      for (const actor of this.current.actors) {
+        if (actor.reload) end = Math.min(end, actor.reload.end);
+        if (actor.sprintRecoverUntil !== undefined && actor.sprintRecoverUntil > this.current.time) end = Math.min(end, actor.sprintRecoverUntil);
+        if (actor.switchUntil !== undefined && actor.switchUntil > this.current.time) end = Math.min(end, actor.switchUntil);
+      }
       const interaction = this.current.interaction;
       if (interaction) end = Math.min(end, interaction.since + this.rules[interaction.kind === 'plant' ? 'plantTicks' : 'defuseTicks'] * SUBTICKS);
       end = Math.min(end, this.current.bomb.explodeAt ?? this.current.roundEndsAt);
@@ -181,16 +223,17 @@ export class Game {
         if (actor.hp <= 0) continue;
         const moving = Math.hypot(actor.input.x, actor.input.z) > 0.001;
         if (moving || actor.velocity) {
-          const speed = actor.input.crouch ? 1.7 : actor.input.walk ? 2.3 : 4.5;
+          const sprinting = !!actor.sprint && !actor.input.crouch;
+          const speed = actor.input.crouch ? 1.7 : sprinting ? SPRINT_SPEED : actor.input.walk ? 2.3 : 4.5;
           const before = { ...actor.position };
           if (actor.velocity) {
-            const motion = groundMovement(actor.velocity, actor.input, elapsed);
+            const motion = groundMovement(actor.velocity, actor.input, elapsed, sprinting);
             this.physics.move(actor, motion.translation, true);
             // Blocked components must not accumulate invisible velocity against a wall.
             actor.velocity = { x: (actor.position.x - before.x) / elapsed, z: (actor.position.z - before.z) / elapsed };
           } else this.physics.move(actor, { x: actor.input.x * speed * elapsed, y: -0.12 * elapsed, z: actor.input.z * speed * elapsed });
-          if (!actor.input.walk && !actor.input.crouch && flatDistance(before, actor.position) > 0.001 && this.current.time >= actor.nextFootstep) {
-            this.sound(actor, 'step', 13); actor.nextFootstep = this.current.time + 0.35 * SECOND;
+          if ((sprinting || (!actor.input.walk && !actor.input.crouch)) && flatDistance(before, actor.position) > 0.001 && this.current.time >= actor.nextFootstep) {
+            this.sound(actor, 'step', sprinting ? 15 : 13); actor.nextFootstep = this.current.time + (sprinting ? 0.28 : 0.35) * SECOND;
           }
         }
       }
@@ -200,17 +243,17 @@ export class Game {
   }
   private settle() {
     const s = this.current;
-    for (const a of s.actors) if (a.reload && a.reload.end <= s.time) {
-      const mag = a.weapons[a.reload.weapon];
-      const load = Math.min(WEAPONS[a.reload.weapon].magazine - mag.ammo, mag.reserve);
-      mag.ammo += load; mag.reserve -= load; a.reload = null;
+    for (const a of s.actors) {
+      commitReloadIfDue(a, s.time);
+      if (a.sprintRecoverUntil !== undefined && a.sprintRecoverUntil <= s.time) delete a.sprintRecoverUntil;
+      if (a.switchUntil !== undefined && a.switchUntil <= s.time) delete a.switchUntil;
     }
     if (!s.bomb.planted && !s.bomb.carrier) {
       const pickup = s.actors.find(a => a.hp > 0 && a.side === 'attack' && flatDistance(a.position, s.bomb.position) <= 1);
       if (pickup) s.bomb.carrier = pickup.id;
     }
     if (s.bomb.carrier) s.bomb.position = { ...s.actors.find(a => a.id === s.bomb.carrier)!.position };
-    const eligible = s.actors.filter(a => a.hp > 0 && a.input.interact && !a.reload && Math.hypot(a.input.x, a.input.z) < 0.01 && (!a.velocity || Math.hypot(a.velocity.x, a.velocity.z) < 0.01) && (
+    const eligible = s.actors.filter(a => a.hp > 0 && a.input.interact && !a.reload && !a.sprint && Math.hypot(a.input.x, a.input.z) < 0.01 && (!a.velocity || Math.hypot(a.velocity.x, a.velocity.z) < 0.01) && (
       s.bomb.planted ? a.side === 'defend' && flatDistance(a.position, s.bomb.position) <= 1.6 : a.id === s.bomb.carrier && flatDistance(a.position, MAP.site) <= MAP.siteRadius
     ));
     const candidate = eligible.find(a => a.id === s.interaction?.actorId) ?? eligible[0];
@@ -235,6 +278,12 @@ export class Game {
     const team = this.current.actors.find(a => a.side === winner)!.team;
     this.current.phase = 'over'; this.current.result = { winner, team, reason, time: this.current.time };
     this.current.score[team]++; this.current.interaction = null;
+    for (const a of this.current.actors) {
+      interruptReload(a);
+      delete a.sprint;
+      delete a.sprintRecoverUntil;
+      delete a.switchUntil;
+    }
   }
   observe(actorId: string): Observation {
     this.assertAlive();
@@ -256,9 +305,9 @@ export class Game {
     const interaction = this.current.interaction;
     // Share only a living teammate's authoritative ongoing action. Do not expose
     // enemy interaction ownership or its timing through team coordination.
-    const alliedInteraction = interaction && this.current.actors.some(a=>a.id===interaction.actorId && a.team===actor.team && a.hp>0)
+    const alliedInteraction = interaction && this.current.actors.some(a => a.id === interaction.actorId && a.team === actor.team && a.hp > 0)
       ? { actorId: interaction.actorId, kind: interaction.kind } : null;
-    return structuredClone({ time: this.current.time, round: this.current.round, phase: this.current.phase, self: actor, ...(this.options.formation ? {allies: this.current.actors.filter(a=>a.team===actor.team).map(a=>({id:a.id,position:a.position,hp:a.hp,bot:a.bot})), alliedInteraction} : {}), enemies: enemies.map(a => ({ id: a.id, team: a.team, side: a.side, position: a.position, crouch: a.input.crouch })), bodyVisibleIds, sounds, bomb: { planted: bomb.planted, position: bomb.planted || actor.side === 'attack' ? bomb.position : MAP.site, carrier: actor.side === 'attack' ? bomb.carrier : null } });
+    return structuredClone({ time: this.current.time, round: this.current.round, phase: this.current.phase, self: actor, ...(this.options.formation ? { allies: this.current.actors.filter(a => a.team === actor.team).map(a => ({ id: a.id, position: a.position, hp: a.hp, bot: a.bot })), alliedInteraction } : {}), enemies: enemies.map(a => ({ id: a.id, team: a.team, side: a.side, position: a.position, crouch: a.input.crouch })), bodyVisibleIds, sounds, bomb: { planted: bomb.planted, position: bomb.planted || actor.side === 'attack' ? bomb.position : MAP.site, carrier: actor.side === 'attack' ? bomb.carrier : null } });
   }
   dispose() { if (!this.disposed) { this.physics.dispose(); this.disposed = true; } }
 }
