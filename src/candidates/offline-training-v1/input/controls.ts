@@ -4,6 +4,8 @@ type Trigger = { type: 'trigger'; held: boolean };
 type Queued = { time: number; action: Action | Trigger };
 // A new instance may reuse the canvas before an old request settles.
 const lockOwners = new WeakMap<HTMLCanvasElement, symbol>();
+const REENTRY_SHIELD_MS = 4;
+
 export class Controls {
   yaw = 0; pitch = 0; locked = false; shooting = false;
   private ownerToken = Symbol('controls');
@@ -11,31 +13,91 @@ export class Controls {
   private queue: Queued[] = [];
   private triggerHeld = false;
   private requestPending = false;
+  private promisePending = false;
+  private rawAttempt = false;
+  private pointerDownWhileUnlocked = false;
+  private unlockedPressEvent: Event | null = null;
+  private hasEverLocked = false;
+  private wasUnlockedMidSession = false;
+  private reentryShieldActive = false;
+  private reentryLockTime = -Infinity;
+  private reentryFrameId: number | null = null;
   private lockGeneration = 0;
   private abort = new AbortController();
+  private removeCaptureDown: () => void;
+
   constructor(private canvas: HTMLCanvasElement, private changed: (locked: boolean) => void, private error: (message: string) => void, private sensitivity: () => number = () => 1) {
     lockOwners.set(canvas, this.ownerToken);
     const signal = this.abort.signal;
+    const capturePointerDown = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      if (!this.isActivelyLocked()) {
+        this.pointerDownWhileUnlocked = true;
+        this.unlockedPressEvent = e;
+      } else if (this.unlockedPressEvent !== e) {
+        this.pointerDownWhileUnlocked = false;
+        this.unlockedPressEvent = null;
+      }
+    };
+    document.addEventListener('mousedown', capturePointerDown, true);
+    canvas.addEventListener('mousedown', capturePointerDown, true);
+    this.removeCaptureDown = () => {
+      document.removeEventListener('mousedown', capturePointerDown, true);
+      canvas.removeEventListener('mousedown', capturePointerDown, true);
+    };
     document.addEventListener('pointerlockchange', () => {
       if (lockOwners.get(canvas) !== this.ownerToken) return;
-      // A lock can arrive after blur/Escape canceled its asynchronous request.
-      if (document.pointerLockElement === canvas && !this.requestPending && !this.locked) { document.exitPointerLock(); return; }
+      const focused = !document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus());
+      // A lock can arrive after blur/Escape/hidden-tab canceled its asynchronous request.
+      if (document.pointerLockElement === canvas && ((!this.requestPending && !this.locked) || !focused)) {
+        this.requestPending = false; this.promisePending = false; this.rawAttempt = false;
+        const wasLocked = this.locked;
+        this.locked = false;
+        this.cancelReentryShield();
+        this.resetUnlockedPointerLatch();
+        this.clear();
+        document.exitPointerLock();
+        if (wasLocked) this.changed(false);
+        return;
+      }
+      const wasLocked = this.locked;
       this.locked = document.pointerLockElement === canvas;
-      if (!this.locked) this.clear();
-      else { this.requestPending = false; this.error(''); }
-      this.changed(this.locked);
+      if (!this.locked) {
+        this.requestPending = false;
+        if (this.hasEverLocked) this.wasUnlockedMidSession = true;
+        this.cancelReentryShield();
+        this.resetUnlockedPointerLatch();
+        this.clear();
+        if (wasLocked) this.changed(false);
+      } else {
+        this.requestPending = false;
+        this.error('');
+        if (!wasLocked && this.wasUnlockedMidSession) this.armReentryShield();
+        this.hasEverLocked = true;
+        if (!wasLocked) this.changed(true);
+      }
     }, { signal });
-    document.addEventListener('pointerlockerror', () => { if (this.requestPending && !this.locked) this.error('未能锁定鼠标。请再点一次“进入靶场”；若浏览器不支持，请使用桌面 Chromium。'); }, { signal });
+    document.addEventListener('pointerlockerror', () => {
+      if (lockOwners.get(canvas) !== this.ownerToken) return;
+      // Isolate raw-input fallback error events while a promise-based request or raw attempt is settling.
+      if (this.requestPending && !this.locked && !this.promisePending && !this.rawAttempt) {
+        this.requestPending = false;
+        this.error('未能锁定鼠标。请再点一次“进入靶场”；若浏览器不支持，请使用桌面 Chromium。');
+      }
+    }, { signal });
     document.addEventListener('mousemove', e => {
-      if (!this.locked) return;
+      if (!this.isActivelyLocked() || this.isReentryMovementShielded()) return;
+      const mx = Number.isFinite(e.movementX) ? e.movementX : 0;
+      const my = Number.isFinite(e.movementY) ? e.movementY : 0;
+      if (mx === 0 && my === 0) return;
       const scale = 0.002 * this.sensitivity();
-      this.yaw += e.movementX * scale; this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch - e.movementY * scale));
+      this.yaw += mx * scale; this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch - my * scale));
       this.add({ type: 'aim', yaw: this.yaw, pitch: this.pitch });
       if (this.moving) this.move();
     }, { signal });
     document.addEventListener('keydown', e => {
       if (e.code === 'Escape' && (this.locked || this.requestPending)) { this.pause(); return; }
-      if (!this.locked || e.repeat) return;
+      if (!this.isActivelyLocked() || e.repeat) return;
       if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'KeyE', 'KeyR', 'Digit1', 'Digit2', 'Space'].includes(e.code)) e.preventDefault();
       this.held.add(e.code);
       if (e.code === 'KeyR') this.add({ type: 'reload' });
@@ -43,23 +105,70 @@ export class Controls {
       else { this.move(); if (e.code === 'KeyE') this.add({ type: 'interact', held: true }); }
     }, { signal });
     document.addEventListener('keyup', e => {
-      if (!this.locked) return;
+      if (!this.isActivelyLocked()) { this.held.delete(e.code); return; }
       this.held.delete(e.code); this.move();
       if (e.code === 'KeyE') this.add({ type: 'interact', held: false });
     }, { signal });
     canvas.addEventListener('mousedown', e => {
-      if (!this.locked || e.button !== 0) return;
+      if (e.button !== 0 || !this.isActivelyLocked()) {
+        if (e.button === 0) { this.pointerDownWhileUnlocked = true; this.unlockedPressEvent = e; }
+        return;
+      }
+      if (this.pointerDownWhileUnlocked || this.unlockedPressEvent === e) return;
       this.shooting = true;
       this.add({ type: 'trigger', held: true });
       this.add({ type: 'shoot', yaw: this.yaw, pitch: this.pitch });
     }, { signal });
     document.addEventListener('mouseup', e => {
-      if (e.button !== 0 || !this.shooting) return;
-      this.shooting = false; this.add({ type: 'trigger', held: false });
+      if (e.button !== 0) return;
+      this.pointerDownWhileUnlocked = false;
+      this.unlockedPressEvent = null;
+      if (!this.shooting) return;
+      this.shooting = false;
+      this.add({ type: 'trigger', held: false });
     }, { signal });
     canvas.addEventListener('contextmenu', e => e.preventDefault(), { signal });
     window.addEventListener('blur', () => this.pause(), { signal });
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); }, { signal });
+  }
+  private isActivelyLocked() {
+    if (!this.locked || document.pointerLockElement !== this.canvas || document.hidden) return false;
+    if (typeof document.hasFocus === 'function' && !document.hasFocus()) return false;
+    return true;
+  }
+  private armReentryShield() {
+    this.cancelReentryShield();
+    this.reentryShieldActive = true;
+    this.reentryLockTime = performance.now();
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      this.reentryFrameId = globalThis.requestAnimationFrame(() => {
+        this.reentryFrameId = null;
+        this.reentryShieldActive = false;
+      });
+    }
+  }
+  private cancelReentryShield() {
+    if (this.reentryFrameId !== null && typeof globalThis.cancelAnimationFrame === 'function') {
+      globalThis.cancelAnimationFrame(this.reentryFrameId);
+    }
+    this.reentryFrameId = null;
+    this.reentryShieldActive = false;
+  }
+  private isReentryMovementShielded() {
+    if (!this.reentryShieldActive) return false;
+    const elapsed = performance.now() - this.reentryLockTime;
+    if (this.reentryFrameId !== null) {
+      if (elapsed < 16) return true;
+      this.cancelReentryShield();
+      return false;
+    }
+    if (elapsed < REENTRY_SHIELD_MS) return true;
+    this.reentryShieldActive = false;
+    return false;
+  }
+  private resetUnlockedPointerLatch() {
+    this.pointerDownWhileUnlocked = false;
+    this.unlockedPressEvent = null;
   }
   private get moving() { return ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some(k => this.held.has(k)); }
   private add(action: Action | Trigger) { this.queue.push({ time: performance.now(), action }); }
@@ -69,25 +178,48 @@ export class Controls {
     this.add({ type: 'move', x: Math.sin(this.yaw) * forward + Math.cos(this.yaw) * right, z: Math.cos(this.yaw) * forward - Math.sin(this.yaw) * right, walk: this.held.has('ShiftLeft') || this.held.has('ShiftRight'), crouch: this.held.has('ControlLeft') || this.held.has('ControlRight') });
   }
   async lock() {
-    if (this.abort.signal.aborted || this.locked) return;
+    if (this.abort.signal.aborted || this.locked || this.requestPending || this.promisePending || document.pointerLockElement === this.canvas) return;
     this.clear();
     this.requestPending = true; const generation = ++this.lockGeneration;
-    try { await this.canvas.requestPointerLock({ unadjustedMovement: true }); }
-    catch (error) {
-      if (generation !== this.lockGeneration) return;
+    try {
+      try { await this.callPointerLock({ unadjustedMovement: true }); }
+      finally { if (generation === this.lockGeneration) this.promisePending = false; }
+    } catch (error) {
+      if (generation !== this.lockGeneration || this.abort.signal.aborted) return;
       if (error instanceof DOMException && error.name === 'NotSupportedError') {
-        try { await this.canvas.requestPointerLock(); } catch (fallbackError) { if (generation !== this.lockGeneration || this.abort.signal.aborted) return; this.error(`鼠标锁定失败（${fallbackError instanceof Error ? fallbackError.name + ': ' + fallbackError.message : String(fallbackError)}）。请将游戏窗口置于前台后再点击进入。`); }
-      } else this.error(`鼠标锁定失败（${error instanceof Error ? error.name + ': ' + error.message : String(error)}）。请将游戏窗口置于前台后再点击进入。`);
+        this.requestPending = true;
+        try {
+          try { await this.callPointerLock(); }
+          finally { if (generation === this.lockGeneration) this.promisePending = false; }
+        } catch (fallbackError) {
+          if (generation !== this.lockGeneration || this.abort.signal.aborted) return;
+          this.requestPending = false;
+          this.error(`鼠标锁定失败（${fallbackError instanceof Error ? fallbackError.name + ': ' + fallbackError.message : String(fallbackError)}）。请将游戏窗口置于前台后再点击进入。`);
+        }
+      } else {
+        this.requestPending = false;
+        this.error(`鼠标锁定失败（${error instanceof Error ? error.name + ': ' + error.message : String(error)}）。请将游戏窗口置于前台后再点击进入。`);
+      }
     } finally {
       // Teardown removes event listeners; a pending promise can still acquire our canvas.
       if (this.abort.signal.aborted && lockOwners.get(this.canvas) === this.ownerToken && document.pointerLockElement === this.canvas) document.exitPointerLock();
     }
   }
+  private callPointerLock(options?: PointerLockOptions) {
+    this.rawAttempt = Boolean(options?.unadjustedMovement);
+    let result: unknown;
+    try { result = this.canvas.requestPointerLock(options); }
+    finally { this.rawAttempt = false; }
+    // Promise-based browsers settle failure in catch; their queued error event
+    // may belong to the raw-input attempt while its fallback is already pending.
+    this.promisePending = !!result && typeof (result as PromiseLike<void>).then === 'function';
+    return result;
+  }
   commands(actor: Actor, start: number, end: number, simTime: number): Command[] {
     const result: Command[] = [];
     const at = (time: number) => Math.max(0, Math.min(999, Math.floor((time - start) / (end - start) * 1000)));
     const due = Math.max(0, actor.nextShot - simTime);
-    if (this.locked && actor.weapon === 'rifle' && due < 1000) {
+    if (this.isActivelyLocked() && !this.pointerDownWhileUnlocked && actor.weapon === 'rifle' && due < 1000) {
       const shotTime = start + (end - start) * due / 1000;
       let held = this.triggerHeld, yaw = actor.yaw, pitch = actor.pitch, pressedAtDue = false;
       // Replay trigger edges at the shot's time, not the latest DOM state. A
@@ -132,9 +264,24 @@ export class Controls {
   }
   clear() {
     this.held.clear(); this.shooting = false; this.triggerHeld = false; this.queue = [];
-    this.add({ type: 'move', x: 0, z: 0 }); this.add({ type: 'interact', held: false });
+    this.add({ type: 'move', x: 0, z: 0, walk: false, crouch: false }); this.add({ type: 'interact', held: false });
   }
-  reset(actor: Actor) { this.yaw = actor.yaw; this.pitch = actor.pitch; this.clear(); }
-  pause() { this.requestPending = false; this.lockGeneration++; this.clear(); if (lockOwners.get(this.canvas) === this.ownerToken && document.pointerLockElement === this.canvas) document.exitPointerLock(); }
-  dispose() { this.pause(); this.abort.abort(); }
+  reset(actor: Actor) {
+    this.yaw = actor.yaw; this.pitch = actor.pitch;
+    this.wasUnlockedMidSession = false;
+    this.cancelReentryShield();
+    this.resetUnlockedPointerLatch();
+    this.clear();
+  }
+  pause() {
+    this.requestPending = false; this.promisePending = false; this.rawAttempt = false;
+    this.lockGeneration++;
+    if (this.hasEverLocked) this.wasUnlockedMidSession = true;
+    this.cancelReentryShield();
+    this.resetUnlockedPointerLatch();
+    this.clear();
+    if (lockOwners.get(this.canvas) === this.ownerToken && document.pointerLockElement === this.canvas) document.exitPointerLock();
+    if (this.locked) { this.locked = false; this.changed(false); }
+  }
+  dispose() { this.pause(); this.removeCaptureDown(); this.abort.abort(); }
 }

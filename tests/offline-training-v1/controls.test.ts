@@ -246,7 +246,6 @@ test('held trigger crossing discarded interval permits one due shot, then respec
  } finally {controls.dispose();env.restore();}
 });
 
-
 test('disposing during a pointer-lock request releases its delayed grant', async () => {
   const env=environment(),canvas=new FakeCanvas(env.document),changes:boolean[]=[],messages:string[]=[];
   let acquire!:()=>void;
@@ -255,7 +254,6 @@ test('disposing during a pointer-lock request releases its delayed grant', async
   try{const pending=controls.lock();controls.dispose();acquire();await pending;assert.equal(env.document.pointerLockElement,null);assert.equal(controls.locked,false);assert.deepEqual(changes,[]);assert.deepEqual(messages,[]);}
   finally{controls.dispose();env.restore();}
 });
-
 
 test('disposed Controls cannot request a new pointer lock',async()=>{
   const env=environment(),canvas=new FakeCanvas(env.document);
@@ -277,7 +275,6 @@ test('a disposed fallback rejection does not report into the old HUD',async()=>{
   try{const pending=controls.lock();await Promise.resolve();assert.equal(canvas.calls,2);controls.dispose();reject(new Error('late denied'));await pending;assert.deepEqual(messages,[]);}
   finally{controls.dispose();env.restore();}
 });
-
 
 for(const completion of ['resolve','reject'] as const)test(`old disposed ${completion} cannot unlock a new owner on the same canvas`,async()=>{
   const env=environment(),canvas=new FakeCanvas(env.document);let finish!:()=>void;
@@ -327,4 +324,229 @@ test('a final weapon selection cancels earlier dropped-window shot and reload',a
   const selection=cmds.filter(c=>c.type==='switch');assert.equal(selection.length,1);
   assert.equal(selection[0]!.type==='switch'&&selection[0]!.weapon,'rifle');
  }finally{controls.dispose();env.restore();}
+});
+
+test('repeated enter clicks and already-locked canvas keep pointer-lock requests idempotent', async () => {
+  const env = environment(), canvas = new FakeCanvas(env.document), messages: string[] = [];
+  let acquire!: () => void;
+  canvas.requestPointerLock = () => {
+    canvas.calls++;
+    return new Promise<void>(resolve => {
+      acquire = () => { env.document.pointerLockElement = canvas; env.document.dispatchEvent(event('pointerlockchange')); resolve(); };
+    });
+  };
+  const controls = new Controls(canvas as unknown as HTMLCanvasElement, () => {}, message => messages.push(message));
+  try {
+    const pending = controls.lock(), repeated = controls.lock(), third = controls.lock();
+    assert.equal(canvas.calls, 1);
+    acquire();
+    await Promise.all([pending, repeated, third]);
+    assert.equal(controls.locked, true);
+    assert.deepEqual(messages, ['']);
+    await controls.lock();
+    assert.equal(canvas.calls, 1, 'calling lock while already locked is a no-op');
+    controls.pause();
+    env.document.pointerLockElement = canvas;
+    await controls.lock();
+    assert.equal(canvas.calls, 1, 'calling lock when pointerLockElement is already canvas is idempotent');
+  } finally { controls.dispose(); env.restore(); }
+});
+
+test('rejected promise and event-only pointerlockerror both permit an explicit retry', async () => {
+  const env = environment(), canvas = new FakeCanvas(env.document);
+  const acquire = canvas.requestPointerLock.bind(canvas);
+  canvas.requestPointerLock = async () => { canvas.calls++; throw new DOMException('inactive document', 'WrongDocumentError'); };
+  const controls = new Controls(canvas as unknown as HTMLCanvasElement, () => {}, () => {});
+  try {
+    await controls.lock();
+    assert.equal(controls.locked, false);
+    canvas.requestPointerLock = (() => { canvas.calls++; }) as unknown as typeof canvas.requestPointerLock;
+    await controls.lock();
+    env.document.dispatchEvent(event('pointerlockerror'));
+    canvas.requestPointerLock = acquire;
+    await controls.lock();
+    assert.equal(canvas.calls, 3);
+    assert.equal(controls.locked, true);
+  } finally { controls.dispose(); env.restore(); }
+});
+
+test('synchronous and queued raw-input pointerlockerror events are isolated from standard fallback', async () => {
+  const env = environment(), canvas = new FakeCanvas(env.document), messages: string[] = [];
+  let acquire!: () => void;
+  canvas.requestPointerLock = options => {
+    canvas.calls++;
+    if (options?.unadjustedMovement) {
+      env.document.dispatchEvent(event('pointerlockerror'));
+      return Promise.reject(new DOMException('unsupported', 'NotSupportedError'));
+    }
+    return new Promise<void>(resolve => {
+      acquire = () => { env.document.pointerLockElement = canvas; env.document.dispatchEvent(event('pointerlockchange')); resolve(); };
+    });
+  };
+  const controls = new Controls(canvas as unknown as HTMLCanvasElement, () => {}, m => messages.push(m));
+  try {
+    const pending = controls.lock();
+    for (let i = 0; i < 8 && canvas.calls < 2; i++) await Promise.resolve();
+    assert.equal(canvas.calls, 2);
+    env.document.dispatchEvent(event('pointerlockerror'));
+    await controls.lock();
+    assert.equal(canvas.calls, 2, 'queued raw error must not cancel or duplicate pending fallback');
+    assert.deepEqual(messages, [], 'raw fallback must not flash premature error message');
+    acquire();
+    await pending;
+    assert.equal(controls.locked, true);
+    assert.deepEqual(messages, ['']);
+  } finally { controls.dispose(); env.restore(); }
+});
+
+for (const loss of ['blur', 'visibilitychange', 'pointerlockchange'] as const) {
+  test(`${loss} immediately clears held movement, walk, crouch, interact and trigger state`, async t => {
+    const env = environment(), canvas = new FakeCanvas(env.document), actor = actorFixture();
+    let now = 0; t.mock.method(performance, 'now', () => now);
+    const changes: boolean[] = [];
+    const controls = new Controls(canvas as unknown as HTMLCanvasElement, locked => changes.push(locked), () => {});
+    try {
+      await controls.lock();
+      now = 5;
+      for (const code of ['KeyW', 'KeyD', 'ShiftLeft', 'ControlLeft', 'KeyE']) {
+        env.document.dispatchEvent(event('keydown', { code, repeat: false }));
+      }
+      canvas.dispatchEvent(event('mousedown', { button: 0 }));
+      assert.equal(controls.shooting, true);
+
+      now = 10;
+      if (loss === 'blur') env.window.dispatchEvent(event('blur'));
+      else if (loss === 'visibilitychange') { env.document.hidden = true; env.document.dispatchEvent(event('visibilitychange')); }
+      else { env.document.pointerLockElement = null; env.document.dispatchEvent(event('pointerlockchange')); }
+
+      assert.equal(controls.locked, false);
+      assert.equal(controls.shooting, false);
+      assert.deepEqual(changes, [true, false]);
+
+      const flushed = controls.commands(actor, 0, 16, 0);
+      assert.ok(flushed.every(c => c.type !== 'shoot'));
+      assert.deepEqual(flushed.filter(c => c.type === 'move'), [{ actorId: 'player', type: 'move', x: 0, z: 0, walk: false, crouch: false, at: 625 }]);
+      assert.deepEqual(flushed.filter(c => c.type === 'interact'), [{ actorId: 'player', type: 'interact', held: false, at: 625 }]);
+
+      // Key repeats or releases while unlocked must not revive movement, crouch, walk or interaction.
+      env.document.hidden = false;
+      now = 20;
+      env.document.dispatchEvent(event('keydown', { code: 'KeyW', repeat: true }));
+      env.document.dispatchEvent(event('keyup', { code: 'ShiftLeft' }));
+      env.document.dispatchEvent(event('keyup', { code: 'ControlLeft' }));
+      env.document.dispatchEvent(event('keyup', { code: 'KeyE' }));
+      env.document.dispatchEvent(event('mouseup', { button: 0 }));
+      await controls.lock();
+      now = 30;
+      const afterResume = controls.commands(actor, 20, 36, 1000);
+      assert.ok(afterResume.every(c => c.type !== 'shoot'));
+      assert.ok(afterResume.every(c => c.type !== 'move' || (c.x === 0 && c.z === 0 && !c.walk && !c.crouch)));
+      assert.ok(afterResume.every(c => c.type !== 'interact' || !c.held));
+    } finally { controls.dispose(); env.restore(); }
+  });
+}
+
+test('clicking Continue or canvas while unlocked never misfires across synchronous or held pointer-lock reentry', async t => {
+  const env = environment(), canvas = new FakeCanvas(env.document), actor = actorFixture();
+  let now = 0; t.mock.method(performance, 'now', () => now);
+  const controls = new Controls(canvas as unknown as HTMLCanvasElement, () => {}, () => {});
+  try {
+    await controls.lock();
+    now = 10; controls.pause();
+
+    // Case 1: Clicking pause menu "Continue" button (mousedown -> lock while held -> mouseup) must not fire.
+    now = 20;
+    const resumeDown = event('mousedown', { button: 0 });
+    env.document.dispatchEvent(resumeDown);
+    await controls.lock();
+    assert.equal(controls.locked, true);
+    assert.equal(controls.shooting, false);
+    // Even if the same or a held press reaches canvas before mouseup, pointerDownWhileUnlocked blocks it.
+    canvas.dispatchEvent(resumeDown);
+    assert.equal(controls.shooting, false);
+    assert.ok(controls.commands(actor, 16, 32, 0).every(c => c.type !== 'shoot'));
+    now = 25;
+    env.document.dispatchEvent(event('mouseup', { button: 0 }));
+    assert.ok(controls.commands(actor, 32, 48, 1000).every(c => c.type !== 'shoot'));
+
+    // Case 2: Clicking canvas directly while unlocked where a mousedown handler calls controls.lock() synchronously.
+    now = 50; controls.pause();
+    const clickToRelock = () => { if (!controls.locked) void controls.lock(); };
+    canvas.addEventListener('mousedown', clickToRelock);
+    now = 60;
+    const canvasDown = event('mousedown', { button: 0 });
+    canvas.dispatchEvent(canvasDown);
+    await Promise.resolve();
+    assert.equal(controls.locked, true);
+    assert.equal(controls.shooting, false, 'canvas click that acquires pointer lock must not fire a shot');
+    assert.ok(controls.commands(actor, 48, 64, 2000).every(c => c.type !== 'shoot'));
+    now = 65;
+    env.document.dispatchEvent(event('mouseup', { button: 0 }));
+    canvas.removeEventListener('mousedown', clickToRelock);
+
+    // Case 3: A fresh mouse press after already locked fires normally.
+    now = 80;
+    canvas.dispatchEvent(event('mousedown', { button: 0 }));
+    assert.equal(controls.shooting, true);
+    const shots = controls.commands(actor, 70, 86, 3000).filter(c => c.type === 'shoot');
+    assert.equal(shots.length, 1);
+  } finally { controls.dispose(); env.restore(); }
+});
+
+test('re-entering pointer lock shields residual movementX/movementY on the lock frame to prevent view snap', async t => {
+  const env = environment(), canvas = new FakeCanvas(env.document), actor = actorFixture();
+  let now = 0; t.mock.method(performance, 'now', () => now);
+  let rafCallback: ((time: number) => void) | null = null;
+  const priorRaf = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
+  const priorCancel = Object.getOwnPropertyDescriptor(globalThis, 'cancelAnimationFrame');
+  Object.defineProperty(globalThis, 'requestAnimationFrame', {
+    configurable: true,
+    value: (cb: (time: number) => void) => { rafCallback = cb; return 77; },
+  });
+  Object.defineProperty(globalThis, 'cancelAnimationFrame', {
+    configurable: true,
+    value: () => { rafCallback = null; },
+  });
+  const controls = new Controls(canvas as unknown as HTMLCanvasElement, () => {}, () => {});
+  try {
+    await controls.lock();
+    now = 5;
+    env.document.dispatchEvent(event('mousemove', { movementX: 50, movementY: -25 }));
+    assert.ok(Math.abs(controls.yaw - 0.1) < 1e-12);
+    assert.ok(Math.abs(controls.pitch - 0.05) < 1e-12);
+    controls.commands(actor, 0, 16, 0);
+
+    // Unlock and move cursor across pause UI; unlocked deltas must be ignored.
+    now = 20;
+    env.window.dispatchEvent(event('blur'));
+    env.document.dispatchEvent(event('mousemove', { movementX: -900, movementY: 700 }));
+    assert.ok(Math.abs(controls.yaw - 0.1) < 1e-12);
+    assert.ok(Math.abs(controls.pitch - 0.05) < 1e-12);
+
+    // Re-lock: browser cursor-warp delta arriving in the first frame before rAF settles must be completely shielded.
+    now = 40;
+    await controls.lock();
+    now = 42;
+    env.document.dispatchEvent(event('mousemove', { movementX: 850, movementY: -650 }));
+    assert.ok(Math.abs(controls.yaw - 0.1) < 1e-12, 'reentry warp movementX must not snap yaw');
+    assert.ok(Math.abs(controls.pitch - 0.05) < 1e-12, 'reentry warp movementY must not snap pitch');
+    assert.ok(controls.commands(actor, 32, 48, 1000).every(c => c.type !== 'aim'));
+
+    // Once the first post-lock frame completes, normal mouse movement resumes cleanly.
+    assert.ok(rafCallback !== null);
+    now = 56;
+    const settle = rafCallback as (time: number) => void;
+    settle(now);
+    now = 58;
+    env.document.dispatchEvent(event('mousemove', { movementX: 25, movementY: 25 }));
+    assert.ok(Math.abs(controls.yaw - 0.15) < 1e-12);
+    assert.ok(Math.abs(controls.pitch - 0) < 1e-12);
+  } finally {
+    controls.dispose();
+    if (priorRaf) Object.defineProperty(globalThis, 'requestAnimationFrame', priorRaf);
+    else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
+    if (priorCancel) Object.defineProperty(globalThis, 'cancelAnimationFrame', priorCancel);
+    else Reflect.deleteProperty(globalThis, 'cancelAnimationFrame');
+    env.restore();
+  }
 });
