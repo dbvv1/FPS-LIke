@@ -3,6 +3,7 @@ import { DIFFICULTIES } from '../content/difficulty.js';
 import { MAP } from '../content/map.js';
 import { WEAPONS } from '../content/weapons.js';
 import { angles, flatDistance, nextRandom } from './math.js';
+import { friendlyInFiringLane } from './firing-lane.js';
 import { eye } from './physics.js';
 import type { Navigation } from './navigation.js';
 import type { Observation } from './game.js';
@@ -36,18 +37,35 @@ export class Bot {
       this.routeIndex = 0; this.path = []; this.goal = null; this.nextPathAt = 0;
     }
     if (self.hp <= 0 || o.phase !== 'live') return [];
-    if (self.weapon !== this.preferredWeapon) return [{ actorId: this.id, type: 'switch', weapon: this.preferredWeapon }];
+    const supplied = (weapon: WeaponId) => self.weapons[weapon].ammo > 0 || self.weapons[weapon].reserve > 0;
     const plan = this.squadSlot === undefined ? null : squadPlan(o, this.squadSlot, this.routeIndex);
+    const visible = [...o.enemies].sort((a, b) => flatDistance(self.position, a.position) - flatDistance(self.position, b.position))[0];
+    const canInteract = plan ? plan.interact : (o.bomb.planted && self.side === 'defend' && flatDistance(self.position, o.bomb.position) < 1.4) || (!o.bomb.planted && o.bomb.carrier === self.id && flatDistance(self.position, MAP.site) < 1.7);
+    // A reached objective precedes optional switching and magazine top-ups.
+    // A visible threat still takes priority unless both weapons are depleted.
+    const pursueObjective = canInteract && (!visible || (!supplied('rifle') && !supplied('pistol')));
+    const alternative = this.preferredWeapon === 'rifle' ? 'pistol' : 'rifle';
+    const selected = supplied(this.preferredWeapon) ? this.preferredWeapon : supplied(alternative) ? alternative : self.weapon;
+    // Preserve the early switch boundary: no route, clue or RNG advances while
+    // combat/travel selects its supplied preferred weapon or usable backup.
+    if (!pursueObjective && self.weapon !== selected) return [{ actorId: this.id, type: 'switch', weapon: selected }];
     if (plan) this.routeIndex = plan.routeIndex;
     const commands: Command[] = [];
     type BotAction = Command extends infer C ? C extends Command ? Omit<C, 'actorId'> : never : never;
     const emit = (c: BotAction) => commands.push({ ...c, actorId: this.id });
-    const visible = [...o.enemies].sort((a, b) => flatDistance(self.position, a.position) - flatDistance(self.position, b.position))[0];
     const config = DIFFICULTIES[this.difficulty];
     for (const sound of o.sounds) if (sound.id > this.lastSound) {
       this.lastSound = sound.id;
       // A sound is a last-known location, not a live reference to its producer.
       this.lastClue = { position: { ...sound.position }, time: sound.time };
+    }
+    if (pursueObjective) {
+      this.target = null;
+      // Game still owns movement/reload eligibility, cancellation and deadlines.
+      emit({ type: 'move', x: 0, z: 0 });
+      emit({ type: 'interact', held: true });
+      emit({ type: 'aim', yaw: self.yaw + (plan ? 0 : 0.012), pitch: 0 });
+      return commands;
     }
     if (visible) {
       this.lastClue = { position: { ...visible.position }, time: o.time };
@@ -66,8 +84,8 @@ export class Bot {
       emit({ type: 'move', x: 0, z: 0 });
       emit({ type: 'interact', held: false });
       emit({ type: 'aim', yaw, pitch });
-      if (mag.ammo === 0) emit({ type: 'reload' });
-      else if (!self.reload && o.time >= self.nextShot && o.time - this.seenAt >= this.reactionDelay) {
+      if (mag.ammo === 0 && mag.reserve > 0) emit({ type: 'reload' });
+      else if (mag.ammo > 0 && !self.reload && o.time >= self.nextShot && o.time - this.seenAt >= this.reactionDelay && !friendlyInFiringLane(o, yaw + recoil[0], pitch + recoil[1])) {
         emit({ type: 'shoot', yaw, pitch, targetId: visible.id });
         this.aim = { yaw: (nextRandom(this.random) * 2 - 1) * config.aimError, pitch: (nextRandom(this.random) * 2 - 1) * config.aimError };
         if (!this.reactionRecorded) { this.reactions.push((o.time - this.seenAt) / SECOND); this.reactionRecorded = true; }
@@ -75,15 +93,8 @@ export class Bot {
       return commands;
     }
     this.target = null;
-    if (self.weapons[self.weapon].ammo < 5 && !self.reload) emit({ type: 'reload' });
     let goal: Vec3;
-    const canInteract = plan ? plan.interact : (o.bomb.planted && self.side === 'defend' && flatDistance(self.position, o.bomb.position) < 1.4) || (!o.bomb.planted && o.bomb.carrier === self.id && flatDistance(self.position, MAP.site) < 1.7);
-    if (canInteract) {
-      emit({ type: 'move', x: 0, z: 0 });
-      emit({ type: 'interact', held: true });
-      emit({ type: 'aim', yaw: self.yaw + (plan ? 0 : 0.012), pitch: 0 });
-      return commands;
-    }
+    if (self.weapons[self.weapon].ammo < 5 && self.weapons[self.weapon].reserve > 0 && !self.reload) emit({ type: 'reload' });
     emit({ type: 'interact', held: false });
     if (plan) goal = plan.goal;
     else if (o.bomb.planted) goal = self.side === 'defend' ? o.bomb.position : { x: 0, y: 0, z: 9 };
