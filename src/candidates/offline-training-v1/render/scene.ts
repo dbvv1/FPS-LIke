@@ -35,7 +35,8 @@ export class View {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(80, 1, 0.05, 100);
   private feedback = new Feedback();
-  private impacts: THREE.Mesh[] = [];
+  private impacts: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[] = [];
+  private tracers: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>[] = [];
   private actors = new Map<string, THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>>();
   private weapon = new THREE.Group();
   private rifle = new THREE.Group();
@@ -297,14 +298,41 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     }
     const visibleImpacts=effects.filter(e=>e.age<180&&e.shot.impact!.kind!=='range');
     while(this.impacts.length<visibleImpacts.length){
-      const mesh=new THREE.Mesh(new THREE.SphereGeometry(.035,5,3),new THREE.MeshBasicMaterial({color:0xe6c49a,depthWrite:false}));
+      const mesh=new THREE.Mesh(new THREE.SphereGeometry(.038,5,3),new THREE.MeshBasicMaterial({color:0xffe1a8,depthWrite:false,toneMapped:false}));
+      mesh.userData.lightingCue=true;mesh.userData.noShadow=true;
       this.scene.add(mesh);this.geometries.add(mesh.geometry);this.materials.add(mesh.material);this.impacts.push(mesh);
     }
     for(const [i,mesh]of this.impacts.entries()){
       const event=visibleImpacts[i];mesh.visible=!!event;if(!event)continue;
       const impact=event.shot.impact!,dx=impact.origin.x-impact.end.x,dy=impact.origin.y-impact.end.y,dz=impact.origin.z-impact.end.z,length=Math.hypot(dx,dy,dz)||1;
       mesh.position.set(...toThree({x:impact.end.x+dx/length*.018,y:impact.end.y+dy/length*.018,z:impact.end.z+dz/length*.018}));
-      mesh.scale.setScalar((1-event.age/180)*(impact.kind==='actor'?1.2:1.8));
+      const isHeadOrKill=impact.kind==='actor'&&(impact.killed||event.shot.part==='head');
+      mesh.material.color.setHex(impact.kind==='actor'?(isHeadOrKill?0xffd978:0xff6b52):0xffe1a8);
+      mesh.scale.setScalar((1-event.age/180)*(impact.kind==='actor'?(isHeadOrKill?1.75:1.35):1.8));
+    }
+    const visibleTracers=effects.filter(e=>e.age<110&&e.shot.impact);
+    while(this.tracers.length<visibleTracers.length){
+      const geometry=new THREE.BufferGeometry();
+      geometry.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array(6),3));
+      const material=new THREE.LineBasicMaterial({color:0xffdf9e,transparent:true,opacity:0.75,depthWrite:false,toneMapped:false});
+      const line=new THREE.Line(geometry,material);
+      line.frustumCulled=false;line.userData.lightingCue=true;line.userData.noShadow=true;
+      this.scene.add(line);this.geometries.add(geometry);this.materials.add(material);this.tracers.push(line);
+    }
+    for(const [i,line]of this.tracers.entries()){
+      const event=visibleTracers[i];line.visible=!!event;if(!event)continue;
+      const impact=event.shot.impact!;
+      const dx=impact.end.x-impact.origin.x,dy=impact.end.y-impact.origin.y,dz=impact.end.z-impact.origin.z,len=Math.hypot(dx,dy,dz)||1;
+      // Offset tracer start slightly forward so local first-person camera does not clip near plane.
+      const startOffset=Math.min(len*0.35,event.shot.actorId===player.id?0.75:0.45);
+      const sx=impact.origin.x+dx/len*startOffset,sy=impact.origin.y+dy/len*startOffset-(event.shot.actorId===player.id?0.12:0.06),sz=impact.origin.z+dz/len*startOffset;
+      const pos=line.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const p0=toThree({x:sx,y:sy,z:sz}),p1=toThree(impact.end);
+      pos.setXYZ(0,p0[0],p0[1],p0[2]);pos.setXYZ(1,p1[0],p1[1],p1[2]);
+      pos.needsUpdate=true;
+      const fade=Math.max(0,1-event.age/110);
+      line.material.color.setHex(event.shot.actorId===player.id?0xffe5a8:0xffb074);
+      line.material.opacity=fade*0.72;
     }
     this.bomb.visible = state.bomb.planted || !state.bomb.carrier;
     this.bomb.position.set(...toThree(state.bomb.position));
@@ -316,6 +344,6 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     }else this.renderer.render(this.scene, this.camera);
     this.environmentPresented = this.environment; this.artPresented = this.art?.info.state === 'ready';
   }
-  reset() {this.artPresented=false;this.environmentPresented=false;this.feedback.reset();for(const mesh of this.impacts)mesh.visible=false;}
+  reset() {this.artPresented=false;this.environmentPresented=false;this.feedback.reset();for(const mesh of this.impacts)mesh.visible=false;for(const line of this.tracers)line.visible=false;}
   dispose() { this.artPresented=false; this.art?.dispose(); this.aiMaterials?.dispose(); this.sky?.dispose(); this.post?.dispose(); if(this.lighting)this.scene.traverse(o=>{if(o instanceof THREE.DirectionalLight)o.shadow.dispose();}); this.environmentPresented=false;for (const g of this.geometries) g.dispose(); for (const m of this.materials) m.dispose(); for(const t of this.textures)t.dispose(); for(const t of this.dressingTextures)t.dispose(); this.renderer?.dispose(); }
 }
