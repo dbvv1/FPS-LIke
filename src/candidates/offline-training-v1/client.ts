@@ -12,7 +12,7 @@ import { CanvasView } from './render/canvas.js';
 import { Soundscape } from './render/audio.js';
 import { RESULT_HOLD_MS } from './render/feedback.js';
 import { Hud } from './ui/hud.js';
-import type { GameState } from './sim/types.js';
+import type { Actor, GameState } from './sim/types.js';
 import { TrainingMatch, completeMatchRequested } from './session/match.js';
 import { MatchPanel } from './ui/match-panel.js';
 // Fixed, built-in smoke tape; never accepts external commands or mutates simulation state.
@@ -22,6 +22,9 @@ let smokePass = 0, smokeSteps = 0, smokeComplete = false;
 const smokeRuns: { ticks: number; hash: string }[] = [];
 const feelEnabled = trainingFeelEnabled(window.location?.search ?? '');
 let previousState: GameState | null = null;
+let cachedState: GameState | null = null;
+let cachedAudibleIds: number[] = [];
+let stateDirty = true, debugDirty = true, lastRunningState = false, lastLockedState = false;
 let canvas = document.querySelector<HTMLCanvasElement>('#stage')!;
 let renderFallback: string | null = null;
 let game: Game, nav: Navigation, bot: Bot, bots: Bot[] = [], view: View | CanvasView, controls: Controls;
@@ -37,11 +40,19 @@ const sound = new Soundscape();
 const sensitivity = new MouseSensitivity(() => window.localStorage);
 const hud = new Hud(() => void resume(), () => next(), () => void restart(), enabled => { if (startupCancelled) return; sound.enabled = enabled; if (enabled) void sound.unlock().catch(() => { if (!startupCancelled) hud.message('当前浏览器未启用音频，画面与操作仍可继续。'); }); }, sensitivity);
 hud.setBusy(true);
+function invalidateTickCache() {
+  cachedState = null;
+  stateDirty = true;
+  debugDirty = true;
+}
 // Shared read-only receipt for DOM-only and programmatic consumers.
 function acceptanceState() {
   return { ready, renderFallback, acceptance: { requiredTicksPerRun: 144, requiredRuns: 2, movement: feelEnabled ? 'ground-v1' : 'baseline' }, ...(smokeEnabled ? { smoke: { version: 'ground-v1', pass: smokePass, steps: smokeSteps, complete: smokeComplete, runs: smokeRuns.map(run => ({ ...run })) } } : {}) };
 }
-function player(state = game.state) { return state.actors.find(a => a.id === 'player')!; }
+function player(state: GameState = cachedState ?? (cachedState = game.state)): Actor {
+  for (let i = 0; i < state.actors.length; i++) if (state.actors[i]!.id === 'player') return state.actors[i]!;
+  return state.actors[0]!;
+}
 // Fatal errors and permanent departure share one terminal owner. Mark it first:
 // disposal can synchronously invoke input callbacks or settle asynchronous work.
 function terminate() {
@@ -64,37 +75,43 @@ function fail(error: unknown) {
   console.error(error);
 }
 async function resume() {
-  if (!ready || restarting || game.state.phase === 'over') return;
+  if (!ready || restarting || (cachedState ?? (cachedState = game.state)).phase === 'over') return;
   if (smokeEnabled && smokeComplete) return;
-  if (smokeEnabled) { previousState = null; running = true; simStart = performance.now(); hud.menu(false); return; }
+  if (smokeEnabled) { previousState = null; running = true; debugDirty = true; simStart = performance.now(); hud.menu(false); return; }
   hud.message('');
   // Keep pointer lock in the gesture; audio permission must not delay/revive a start.
   void sound.unlock().catch(() => { if (!startupCancelled) hud.message('音频未启用，画面与操作可以继续。'); });
   await controls.lock();
 }
 function next() {
-  if (!ready || restarting || game.state.phase !== 'over') return;
+  const current = cachedState ?? (cachedState = game.state);
+  if (!ready || restarting || current.phase !== 'over') return;
   if (match?.summary.complete) { void restart(); return; }
-  if (match && !match.canAdvance(game.state)) return;
-  resultRevealAt = null; previousState = null; game.nextRound(); controls.reset(player()); sound.reset(); view.reset(); hud.reset();
-  hud.menu(true, game.state, player()); hud.update(game.state, player(), performance.now()); void resume();
+  if (match && !match.canAdvance(current)) return;
+  resultRevealAt = null; previousState = null; game.nextRound(); invalidateTickCache();
+  const fresh = cachedState = game.state, local = player(fresh);
+  controls.reset(local); sound.reset(); view.reset(); hud.reset();
+  hud.menu(true, fresh, local); hud.update(fresh, local, performance.now()); void resume();
 }
 async function restart() {
   if (!ready || restarting) return;
-  restarting = true; running = false; resultRevealAt = null; controls.pause(); hud.setBusy(true);
+  restarting = true; running = false; resultRevealAt = null; debugDirty = true; controls.pause(); hud.setBusy(true);
   let replacing = false;
   try {
     const replacement = await Game.create(1, squads ? squadSpecs(hud.difficulty) : [{ id: 'player', team: 'amber' }, { id: 'bot', team: 'blue', bot: hud.difficulty }], {}, { ...(squads ? { formation: 'squads-v1' as const } : {}), ...(feelEnabled ? { movement: 'ground-v1' as const } : {}) });
     if (startupCancelled) { replacement.dispose(); return; }
-    replacing = true; const previous = game; game = replacement; previous.dispose(); previousState = null; match?.reset(); if (squads) bots = squadBots(hud.difficulty, 1, nav); else bot = new Bot('bot', hud.difficulty, 0x85ebca6a, nav);
-    controls.reset(player()); view.reset(); sound.reset(); hud.reset(); hud.menu(true, game.state, player());
+    replacing = true; const previous = game; game = replacement; previous.dispose(); previousState = null; invalidateTickCache(); match?.reset(); if (squads) bots = squadBots(hud.difficulty, 1, nav); else bot = new Bot('bot', hud.difficulty, 0x85ebca6a, nav);
+    const fresh = cachedState = game.state, local = player(fresh);
+    controls.reset(local); view.reset(); sound.reset(); hud.reset(); hud.menu(true, fresh, local);
   } catch (error) {
     if (!startupCancelled) {
       if (replacing) fail(error);
       else {
         // A rejected replacement did not consume the current round. Keep its
         // owners and offer the existing Continue/Restart actions, still paused.
-        hud.menu(true, game.state, player());
+        invalidateTickCache();
+        const retained = cachedState = game.state;
+        hud.menu(true, retained, player(retained));
         hud.message(`重新开始失败：${error instanceof Error ? error.message : String(error)}。原对局已保留，可继续或重试。`);
         console.error(error);
       }
@@ -109,6 +126,7 @@ function frame(now: number) {
   try {
     if (ready) {
       const tickMs = TICK_MS;
+      let advancedSteps = 0;
       if (running) {
         if (!smokeEnabled) {
           const foreground = !document.hidden && document.hasFocus() && controls.locked;
@@ -118,8 +136,9 @@ function frame(now: number) {
             : frameBudget(now, previousFrame, simStart, foreground);
           resumeWall = null;
           if (budget.pause) {
-            running = false; previousState = null; controls.pause();
-            hud.menu(true, game.state, player());
+            running = false; previousState = null; invalidateTickCache(); controls.pause();
+            const paused = cachedState = game.state;
+            hud.menu(true, paused, player(paused));
             hud.message('游戏已暂停：窗口失焦或发生长时间停顿。点击继续重新锁定鼠标。');
           } else if (resuming) {
             simStart = budget.start;
@@ -133,37 +152,67 @@ function frame(now: number) {
         const targetTime = smokeEnabled ? simStart + tickMs : now;
         let steps = 0;
         while (running && targetTime >= simStart + tickMs && steps++ < (smokeEnabled ? 1 : MAX_CATCHUP_STEPS)) {
-          const actor = player();
-          if (feelEnabled) previousState = game.state;
-          game.step([...(smokeEnabled ? [{ actorId: actor.id, type: 'move' as const, x: 0, z: smokeSteps < 60 ? -1 : smokeSteps >= 90 && smokeSteps < 114 ? 1 : 0 }] : controls.commands(actor, simStart, simStart + tickMs, game.state.time)), ...(squads ? bots.flatMap(b => b.commands(game.observe(b.id))) : bot.commands(game.observe('bot')))]); simStart += tickMs;
+          const prior = cachedState ?? (cachedState = game.state);
+          const actor = player(prior);
+          if (feelEnabled) previousState = prior;
+          game.step([...(smokeEnabled ? [{ actorId: actor.id, type: 'move' as const, x: 0, z: smokeSteps < 60 ? -1 : smokeSteps >= 90 && smokeSteps < 114 ? 1 : 0 }] : controls.commands(actor, simStart, simStart + tickMs, prior.time)), ...(squads ? bots.flatMap(b => b.commands(game.observe(b.id))) : bot.commands(game.observe('bot')))]); simStart += tickMs;
+          cachedState = game.state;
+          advancedSteps++;
           if (smokeEnabled && ++smokeSteps === 144) {
             running = false;
-            smokeRuns.push({ ticks: game.state.tick, hash: game.stateHash });
+            debugDirty = true;
+            smokeRuns.push({ ticks: cachedState.tick, hash: game.stateHash });
             if (smokePass === 0) {
               const oldGame = game;
-              void restart().then(() => { if (!startupCancelled && game !== oldGame) { smokePass = 1; smokeSteps = 0; void resume(); } });
-            } else { smokeComplete = true; hud.menu(true, game.state, player()); }
+              void restart().then(() => { if (!startupCancelled && game !== oldGame) { smokePass = 1; smokeSteps = 0; invalidateTickCache(); void resume(); } });
+            } else { smokeComplete = true; hud.menu(true, cachedState, player(cachedState)); }
           }
-          if (game.state.phase === 'over') {
+          if (cachedState.phase === 'over') {
             // The authoritative result is already settled. Leave its visible
             // reaction unobscured briefly; no gameplay or collision is extended.
-            match?.observe(game.state, player());
-            running = false; resultRevealAt = now + RESULT_HOLD_MS; controls.pause(); hud.menu(false);
+            match?.observe(cachedState, player(cachedState));
+            running = false; debugDirty = true; resultRevealAt = now + RESULT_HOLD_MS; controls.pause(); hud.menu(false);
           }
         }
       }
-      const state = game.state, actor = player(state);
-      if (resultRevealAt !== null && now >= resultRevealAt) { resultRevealAt = null; hud.menu(true, state, actor); }
+      if (advancedSteps > 0 || cachedState === null) {
+        if (cachedState === null) cachedState = game.state;
+        stateDirty = true;
+        debugDirty = true;
+      }
+      const state = cachedState, actor = player(state);
+      if (running !== lastRunningState || controls.locked !== lastLockedState) {
+        lastRunningState = running;
+        lastLockedState = controls.locked;
+        debugDirty = true;
+      }
+      if (resultRevealAt !== null && now >= resultRevealAt) { resultRevealAt = null; debugDirty = true; hud.menu(true, state, actor); }
       const visual = feelEnabled && running ? interpolateState(previousState, state, smokeEnabled ? 0.5 : (now - simStart) / tickMs) : state;
       const materialState = (view.info as {materials?:{state:string}}).materials?.state;
       if (materialState === 'fallback' && !renderFallback) {
         renderFallback = '候选材质加载失败，已恢复默认材质；对局可继续。';
+        debugDirty = true;
         const notice = document.getElementById('render-mode')!; notice.textContent = renderFallback; notice.hidden = false;
       }
-      view.render(visual, visual.actors.find(a => a.id === actor.id)!, controls.yaw, controls.pitch, now, dt); hud.update(state, actor, now, controls.yaw);
-      if (match) matchPanel!.update(state, actor, match.summary);
-      sound.update(state, actor, controls.yaw, game.observe(actor.id).sounds.map(s => s.id));
-      document.getElementById('debug-state')!.textContent = JSON.stringify({ ...acceptanceState(), backend: view.backend, running, locked: controls.locked, tick: state.tick, round: state.round, phase: state.phase, time: state.time, yaw: controls.yaw, pitch: controls.pitch, player: { position: actor.position, hp: actor.hp, weapon: actor.weapon, ammo: actor.weapons[actor.weapon].ammo, reload: actor.reload, input: actor.input }, score: state.score, result: state.result }, null, 2);
+      let visualActor = actor;
+      if (visual !== state) {
+        for (let i = 0; i < visual.actors.length; i++) if (visual.actors[i]!.id === actor.id) { visualActor = visual.actors[i]!; break; }
+      }
+      view.render(visual, visualActor, controls.yaw, controls.pitch, now, dt);
+      if (stateDirty) {
+        stateDirty = false;
+        const observedSounds = game.observe(actor.id).sounds;
+        cachedAudibleIds.length = observedSounds.length;
+        for (let i = 0; i < observedSounds.length; i++) cachedAudibleIds[i] = observedSounds[i]!.id;
+        hud.update(state, actor, now);
+        if (match) matchPanel!.update(state, actor, match.summary);
+        sound.update(state, actor, controls.yaw, cachedAudibleIds);
+      }
+      const debugNode = document.getElementById('debug-state')!;
+      if (debugDirty || !debugNode.hidden) {
+        debugDirty = false;
+        debugNode.textContent = JSON.stringify({ ...acceptanceState(), backend: view.backend, running, locked: controls.locked, tick: state.tick, round: state.round, phase: state.phase, time: state.time, yaw: controls.yaw, pitch: controls.pitch, player: { position: actor.position, hp: actor.hp, weapon: actor.weapon, ammo: actor.weapons[actor.weapon].ammo, reload: actor.reload, input: actor.input }, score: state.score, result: state.result }, null, 2);
+      }
     }
   } catch (error) { fail(error); return; }
   frameId = requestAnimationFrame(frame);
@@ -172,10 +221,10 @@ function frame(now: number) {
 // A departed page must not later create a world or resume the disposed client.
 window.addEventListener('pagehide', event => {
   if (!event.persisted) { terminate(); return; }
-  running = false; cancelAnimationFrame(frameId); controls?.pause();
+  running = false; debugDirty = true; cancelAnimationFrame(frameId); controls?.pause();
 }, { signal: clientEvents.signal });
 window.addEventListener('pageshow', event => {
-  if (event.persisted && ready && !startupCancelled) { lastFrame = performance.now(); simStart = lastFrame; hud.menu(true, game.state, player()); frameId = requestAnimationFrame(frame); }
+  if (event.persisted && ready && !startupCancelled) { lastFrame = performance.now(); simStart = lastFrame; invalidateTickCache(); const current = cachedState = game.state; hud.menu(true, current, player(current)); frameId = requestAnimationFrame(frame); }
 }, { signal: clientEvents.signal });
 try {
   squads = squadsRequested(window.location?.search ?? '');
@@ -201,18 +250,20 @@ try {
   game = await Game.create(1, squads ? squadSpecs(hud.difficulty) : [{ id: 'player', team: 'amber' }, { id: 'bot', team: 'blue', bot: hud.difficulty }], {}, { ...(squads ? { formation: 'squads-v1' as const } : {}), ...(feelEnabled ? { movement: 'ground-v1' as const } : {}) });
   if (startupCancelled) { game.dispose(); throw startupCancellation; }
   if (squads) bots = squadBots(hud.difficulty, 1, nav); else bot = new Bot('bot', hud.difficulty, 0x85ebca6a, nav);
+  cachedState = game.state;
   controls = new Controls(canvas, locked => {
     if (startupCancelled) return;
     // A delayed pointer-lock acquisition must not resume behind a new settings draft.
     if (locked && sensitivity.dirty) { controls.pause(); hud.message('灵敏度尚未应用，请先保存或取消修改。'); return; }
-    previousState = null; running = locked && game.state.phase === 'live';
+    const current = cachedState ?? (cachedState = game.state);
+    previousState = null; running = locked && current.phase === 'live'; debugDirty = true;
     resumeWall = running ? performance.now() : null;
-    hud.menu(!running && resultRevealAt === null, game.state, player());
+    hud.menu(!running && resultRevealAt === null, current, player(current));
   }, text => hud.message(text), () => sensitivity.value);
-  controls.reset(player());
-  document.getElementById('pause-button')!.onclick = () => { if (startupCancelled) return; resultRevealAt = null; controls.pause(); hud.menu(true, game.state, player()); };
+  controls.reset(player(cachedState));
+  document.getElementById('pause-button')!.onclick = () => { if (startupCancelled) return; resultRevealAt = null; debugDirty = true; controls.pause(); const current = cachedState ?? (cachedState = game.state); hud.menu(true, current, player(current)); };
   window.addEventListener('resize', () => view.resize(), { signal: clientEvents.signal });
-  ready = true; hud.setBusy(false); hud.menu(true, game.state, player());
+  ready = true; invalidateTickCache(); const initial = cachedState = game.state; hud.setBusy(false); hud.menu(true, initial, player(initial));
   if (view.backend === 'canvas2d-cpu') hud.message('此浏览器未启用 WebGL2，已使用 CPU 场景。操作和对局规则相同，3D 画面仍需另验。');
   // Read-only observability for smoke tests; no command injection or simulation mutation.
   Object.defineProperty(window, 'fpsClient', { value: Object.freeze({

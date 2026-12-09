@@ -1,13 +1,35 @@
 import { freeze } from '../content/freeze.js';
 import { getReloadSnapshot, RELOAD_TIMINGS, SPRINT_RAISE_TICKS, SWITCH_RAISE_TICKS, type ReloadStage } from '../sim/reload.js';
 import { SECOND, SUBTICKS, type Actor, type GameState, type Shot, type WeaponId } from '../sim/types.js';
-import { sleeveVertices, type ArmRig } from './arm.js';
+import { sleeveVertices, writeSleeveVerticesFlat, type ArmRig } from './arm.js';
 import { rifleParts, rifleMuzzle } from './rifle.js';
 
 export const CAMERA_NEAR = 0.05;
 export const NEAR_PLANE_SAFE_Z = -0.055;
 
 export type WeaponPart = { id?:string; arm?: ArmRig; position: readonly [number, number, number]; size: readonly [number, number, number]; color: number; bevel?: number; tilt?: number; role?: 'magazine' | 'support' | 'bolt'; gripOffset?: readonly [number,number,number]; mesh?: {vertices: readonly (readonly [number,number,number])[];faces: readonly (readonly number[])[]} };
+
+export type WeaponPoseState = {
+  kick: number;
+  flash: number;
+  progress: number;
+  stage: ReloadStage | null;
+  stageProgress: number;
+  lower: number;
+  magazine: number;
+  bolt: number;
+  grasp: number;
+  seatImpulse: number;
+  sprint: number;
+  switchRaise: number;
+  supportTravel: number;
+  x: number;
+  y: number;
+  z: number;
+  pitch: number;
+  roll: number;
+};
+
 // Existing original pistol is unchanged; the rifle is a separately sourced
 // editable master with original hands, sharing these pose and mesh contracts.
 function makePistolParts(): WeaponPart[] {
@@ -33,7 +55,8 @@ function makePistolParts(): WeaponPart[] {
     for(let i=0;i<3;i++)kit.push({position:[-.014,-.065-i*.019,-.20],size:[.08,.016,.025],color:glove,bevel:.006,role:'support'});
   return kit;
 }
-export function weaponMesh(part: Readonly<WeaponPart>, pose?: ReturnType<typeof weaponPose>) {
+
+export function weaponMesh(part: Readonly<WeaponPart>, pose?: WeaponPoseState) {
   if(part.mesh){
     if(part.arm&&pose){const position=weaponPartPosition(part,pose),shift=position.map((n,i)=>n-part.position[i]!) as [number,number,number];return {vertices:sleeveVertices(part.arm,pose,shift,position),faces:part.mesh.faces};}
     return part.mesh;
@@ -45,6 +68,7 @@ export function weaponMesh(part: Readonly<WeaponPart>, pose?: ReturnType<typeof 
   for(let i=0;i<n;i++)faces.push([i,(i+1)%n,(i+1)%n+n,i+n]);
   return {vertices,faces};
 }
+
 const parts = freeze({ rifle: rifleParts, pistol: makePistolParts() });
 export const weaponParts = (weapon: WeaponId) => parts[weapon];
 // Visual muzzle only. The authoritative ray still starts at the shooting eye.
@@ -85,54 +109,73 @@ const rigidEnvelopes = {
 } satisfies Record<WeaponId, readonly RigidPartEnvelope[]>;
 
 const smooth = (x: number) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+const scratchEnvelopePos: [number, number, number] = [0, 0, 0];
 
-type PoseShape = {
-  kick: number;
-  flash: number;
-  progress: number;
-  stage: ReloadStage | null;
-  stageProgress: number;
-  lower: number;
-  magazine: number;
-  bolt: number;
-  grasp: number;
-  seatImpulse: number;
-  sprint: number;
-  switchRaise: number;
-  supportTravel: number;
-  x: number;
-  y: number;
-  z: number;
-  pitch: number;
-  roll: number;
-};
-
-export function weaponPartPosition(part: Readonly<WeaponPart>, pose: Pick<PoseShape, 'magazine' | 'grasp' | 'bolt' | 'supportTravel'>): [number,number,number] {
-  const p=[...part.position] as [number,number,number];
-  if(part.role==='magazine')p[1]-=pose.magazine*.18;
-  if(part.role==='support'){
-    const grip=part.gripOffset??[.025,-.035,pose.supportTravel];
-    for(let axis=0;axis<3;axis++)p[axis]=p[axis]!+pose.grasp*grip[axis]!;
-    p[1]-=pose.magazine*.18;
+export function writeWeaponPartPosition(
+  part: Readonly<WeaponPart>,
+  pose: Pick<WeaponPoseState, 'magazine' | 'grasp' | 'bolt' | 'supportTravel'>,
+  out: [number, number, number],
+): [number, number, number] {
+  out[0] = part.position[0];
+  out[1] = part.position[1];
+  out[2] = part.position[2];
+  if (part.role === 'magazine') out[1] -= pose.magazine * .18;
+  if (part.role === 'support') {
+    const gx = part.gripOffset ? part.gripOffset[0] : .025;
+    const gy = part.gripOffset ? part.gripOffset[1] : -.035;
+    const gz = part.gripOffset ? part.gripOffset[2] : pose.supportTravel;
+    out[0] += pose.grasp * gx;
+    out[1] += pose.grasp * gy - pose.magazine * .18;
+    out[2] += pose.grasp * gz;
   }
-  if(part.role==='bolt')p[2]+=pose.bolt*.065;
-  return p;
+  if (part.role === 'bolt') out[2] += pose.bolt * .065;
+  return out;
 }
 
-function maxLocalCameraZ(weapon: WeaponId, pitch: number, poseOffset: Pick<PoseShape, 'magazine' | 'grasp' | 'bolt' | 'supportTravel'>): number {
+export function weaponPartPosition(
+  part: Readonly<WeaponPart>,
+  pose: Pick<WeaponPoseState, 'magazine' | 'grasp' | 'bolt' | 'supportTravel'>,
+): [number, number, number] {
+  return writeWeaponPartPosition(part, pose, [0, 0, 0]);
+}
+
+function maxLocalCameraZ(
+  weapon: WeaponId,
+  pitch: number,
+  magazine: number,
+  grasp: number,
+  bolt: number,
+  supportTravel: number,
+): number {
   const sinP = Math.sin(pitch), cosP = Math.cos(pitch);
+  const envList = rigidEnvelopes[weapon];
   let maxZ = -Infinity;
-  for (const { part, cornersYZ } of rigidEnvelopes[weapon]) {
-    const [, py, pz] = weaponPartPosition(part, poseOffset);
-    for (const [cy, cz] of cornersYZ) {
-      const localZ = (py + cy) * sinP + (pz + cz) * cosP;
+  for (let i = 0; i < envList.length; i++) {
+    const entry = envList[i]!;
+    const part = entry.part;
+    let py = part.position[1], pz = part.position[2];
+    if (part.role === 'magazine') py -= magazine * .18;
+    else if (part.role === 'support') {
+      const gy = part.gripOffset ? part.gripOffset[1] : -.035;
+      const gz = part.gripOffset ? part.gripOffset[2] : supportTravel;
+      py += grasp * gy - magazine * .18;
+      pz += grasp * gz;
+    } else if (part.role === 'bolt') {
+      pz += bolt * .065;
+    }
+    scratchEnvelopePos[1] = py;
+    scratchEnvelopePos[2] = pz;
+    const corners = entry.cornersYZ;
+    for (let c = 0; c < corners.length; c++) {
+      const corner = corners[c]!;
+      const localZ = (py + corner[0]) * sinP + (pz + corner[1]) * cosP;
       if (localZ > maxZ) maxZ = localZ;
     }
   }
   return maxZ;
 }
 
-export function weaponPose(state: GameState, actor: Actor): PoseShape {
+export function writeWeaponPose(state: GameState, actor: Actor, out: WeaponPoseState): WeaponPoseState {
   let rawKick = 0, flash = 0;
   for (let i = state.shots.length - 1; i >= 0; i--) {
     const shot = state.shots[i]!;
@@ -153,21 +196,16 @@ export function weaponPose(state: GameState, actor: Actor): PoseShape {
   let lower = 0, magazine = 0, grasp = 0, bolt = 0, seatImpulse = 0;
   if (reload) {
     const timing = RELOAD_TIMINGS[reload.weapon];
-    const p1 = timing.stages[0].endSubtick / timing.totalSubticks; // MAG_OUT -> MAG_INSERT (~0.421 / 0.417)
-    const p2 = timing.stages[1].endSubtick / timing.totalSubticks; // MAG_INSERT -> BOLT_RACK (~0.754 / 0.750)
-    const p3 = timing.stages[2].endSubtick / timing.totalSubticks; // BOLT_RACK -> READY (~0.895 / 0.893)
+    const p1 = timing.stages[0].endSubtick / timing.totalSubticks;
+    const p2 = timing.stages[1].endSubtick / timing.totalSubticks;
+    const p3 = timing.stages[2].endSubtick / timing.totalSubticks;
 
-    // 1. Workspace lower & READY shoulder recovery
     lower = smooth(progress / .18) * (1 - smooth((progress - .80) / .18));
-    // 2. MAG_OUT downward extraction -> MAG_INSERT upward drive & latch
     const extract = smooth((progress - .20) / (p1 - .23));
     const insert = 1 - smooth((progress - (p1 + .07)) / (p2 - .015 - (p1 + .07)));
     magazine = progress < p2 ? extract * insert : 0;
-    // Tactile upward lock impulse when fresh magazine seats home at end of MAG_INSERT
     seatImpulse = Math.sin(smooth((progress - (p2 - .055)) / .07) * Math.PI);
-    // 3. Support hand contacts magazine through exit/insert, then returns to foregrip
     grasp = smooth(progress / .18) * (1 - smooth((progress - .78) / .18));
-    // 4. BOLT_RACK charging handle / slide pull-and-release strictly in [p2, p3]
     bolt = progress > p2 && progress < p3 ? Math.sin(smooth((progress - p2) / (p3 - p2)) * Math.PI) : 0;
   }
 
@@ -198,20 +236,118 @@ export function weaponPose(state: GameState, actor: Actor): PoseShape {
   const roll = lower * -.52 + bolt * -.045 - sprint * .34 + switchRaise * .14 + sway;
 
   const rawZ = -.32 - lower * lowerPushZ - bolt * .012 - sprint * .055 - switchRaise * .045 + kick * .075;
-  const maxLocalZ = maxLocalCameraZ(actor.weapon, pitch, { magazine, grasp, bolt, supportTravel });
+  const maxLocalZ = maxLocalCameraZ(actor.weapon, pitch, magazine, grasp, bolt, supportTravel);
   const z = Math.min(rawZ, NEAR_PLANE_SAFE_Z - maxLocalZ);
 
-  return {
-    kick, flash, progress, stage, stageProgress, lower, magazine, bolt, grasp, seatImpulse,
-    sprint, switchRaise, supportTravel, x, y, z, pitch, roll,
-  };
+  out.kick = kick; out.flash = flash; out.progress = progress;
+  out.stage = stage; out.stageProgress = stageProgress;
+  out.lower = lower; out.magazine = magazine; out.bolt = bolt; out.grasp = grasp;
+  out.seatImpulse = seatImpulse; out.sprint = sprint; out.switchRaise = switchRaise;
+  out.supportTravel = supportTravel;
+  out.x = x; out.y = y; out.z = z; out.pitch = pitch; out.roll = roll;
+  return out;
 }
 
-export function localShotResult(state: GameState, actor: Actor, shot: Shot | undefined = [...state.shots].reverse().find(s => s.actorId === actor.id)) {
-  if (!shot) return null;
-  const target = state.actors.find(a => a.id === shot.hit);
-  const lastHit = shot.hit ? [...state.shots].reverse().find(s => s.hit === shot.hit) : null;
-  const killed = shot.impact ? shot.impact.killed : target?.hp === 0 && lastHit === shot;
-  const kind = !shot.hit ? 'miss' : target?.team === actor.team ? 'friendly' : killed ? 'kill' : shot.part === 'head' ? 'head' : 'body';
-  return { shot, kind, age: (state.time - shot.time) / SECOND };
+export function weaponPose(state: GameState, actor: Actor): WeaponPoseState {
+  return writeWeaponPose(state, actor, {
+    kick: 0, flash: 0, progress: 0, stage: null, stageProgress: 0,
+    lower: 0, magazine: 0, bolt: 0, grasp: 0, seatImpulse: 0, sprint: 0, switchRaise: 0,
+    supportTravel: 0, x: 0, y: 0, z: 0, pitch: 0, roll: 0,
+  });
+}
+
+const scratchArmVerts = new Float32Array(72 * 3);
+
+/** Updates an arm sleeve BufferGeometry's positions, flat normals, and bounding sphere with zero heap allocations. */
+export function updateWeaponArmBuffers(
+  part: Readonly<WeaponPart>,
+  pose: WeaponPoseState,
+  partPos: readonly [number, number, number],
+  triIndices: Uint16Array,
+  positions: Float32Array,
+  normals: Float32Array,
+  sphereOut?: { center: { set(x: number, y: number, z: number): unknown }; radius: number },
+): void {
+  if (!part.arm) return;
+  const shiftX = partPos[0] - part.position[0];
+  const shiftY = partPos[1] - part.position[1];
+  const shiftZ = partPos[2] - part.position[2];
+  writeSleeveVerticesFlat(part.arm, pose, shiftX, shiftY, shiftZ, partPos[0], partPos[1], partPos[2], scratchArmVerts);
+
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < 72 * 3; i += 3) {
+    const vx = scratchArmVerts[i]!, vy = scratchArmVerts[i + 1]!, vz = scratchArmVerts[i + 2]!;
+    if (vx < minX) minX = vx; if (vx > maxX) maxX = vx;
+    if (vy < minY) minY = vy; if (vy > maxY) maxY = vy;
+    if (vz < minZ) minZ = vz; if (vz > maxZ) maxZ = vz;
+  }
+
+  const triCount = triIndices.length / 3;
+  for (let t = 0; t < triCount; t++) {
+    const ti = t * 3;
+    const i0 = triIndices[ti]! * 3;
+    const i1 = triIndices[ti + 1]! * 3;
+    const i2 = triIndices[ti + 2]! * 3;
+
+    const ax = scratchArmVerts[i0]!, ay = scratchArmVerts[i0 + 1]!, az = scratchArmVerts[i0 + 2]!;
+    const bx = scratchArmVerts[i1]!, by = scratchArmVerts[i1 + 1]!, bz = scratchArmVerts[i1 + 2]!;
+    const cx = scratchArmVerts[i2]!, cy = scratchArmVerts[i2 + 1]!, cz = scratchArmVerts[i2 + 2]!;
+
+    const out = t * 9;
+    positions[out] = ax; positions[out + 1] = ay; positions[out + 2] = az;
+    positions[out + 3] = bx; positions[out + 4] = by; positions[out + 5] = bz;
+    positions[out + 6] = cx; positions[out + 7] = cy; positions[out + 8] = cz;
+
+    const cbx = cx - bx, cby = cy - by, cbz = cz - bz;
+    const abx = ax - bx, aby = ay - by, abz = az - bz;
+    let nx = cby * abz - cbz * aby;
+    let ny = cbz * abx - cbx * abz;
+    let nz = cbx * aby - cby * abx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len > 1e-12) {
+      const inv = 1 / len;
+      nx *= inv; ny *= inv; nz *= inv;
+    }
+    normals[out] = nx; normals[out + 1] = ny; normals[out + 2] = nz;
+    normals[out + 3] = nx; normals[out + 4] = ny; normals[out + 5] = nz;
+    normals[out + 6] = nx; normals[out + 7] = ny; normals[out + 8] = nz;
+  }
+
+  if (sphereOut) {
+    const cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5, cz = (minZ + maxZ) * 0.5;
+    let maxR2 = 0;
+    for (let i = 0; i < 72 * 3; i += 3) {
+      const dx = scratchArmVerts[i]! - cx, dy = scratchArmVerts[i + 1]! - cy, dz = scratchArmVerts[i + 2]! - cz;
+      const r2 = dx * dx + dy * dy + dz * dz;
+      if (r2 > maxR2) maxR2 = r2;
+    }
+    sphereOut.center.set(cx, cy, cz);
+    sphereOut.radius = Math.sqrt(maxR2);
+  }
+}
+
+export function localShotResult(state: GameState, actor: Actor, shot?: Shot) {
+  let resolved = shot;
+  if (!resolved) {
+    for (let i = state.shots.length - 1; i >= 0; i--) {
+      if (state.shots[i]!.actorId === actor.id) { resolved = state.shots[i]!; break; }
+    }
+  }
+  if (!resolved) return null;
+  let target: Actor | undefined;
+  if (resolved.hit) {
+    for (let i = 0; i < state.actors.length; i++) {
+      if (state.actors[i]!.id === resolved.hit) { target = state.actors[i]!; break; }
+    }
+  }
+  let lastHit: Shot | null = null;
+  if (resolved.hit) {
+    for (let i = state.shots.length - 1; i >= 0; i--) {
+      if (state.shots[i]!.hit === resolved.hit) { lastHit = state.shots[i]!; break; }
+    }
+  }
+  const killed = resolved.impact ? resolved.impact.killed : target?.hp === 0 && lastHit === resolved;
+  const kind = !resolved.hit ? 'miss' : target?.team === actor.team ? 'friendly' : killed ? 'kill' : resolved.part === 'head' ? 'head' : 'body';
+  return { shot: resolved, kind, age: (state.time - resolved.time) / SECOND };
 }

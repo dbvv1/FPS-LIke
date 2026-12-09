@@ -35,7 +35,11 @@ export function bindSurface(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshSta
   const geometry = mesh.geometry, material = mesh.material;
   const oldUV = geometry.getAttribute('aiSurfaceUv'), oldMask = geometry.getAttribute('aiSurfaceMask');
   const oldHook = material.onBeforeCompile, oldKey = material.customProgramCacheKey;
+  const hadDepthSafe = Object.prototype.hasOwnProperty.call(material.userData, 'standardDepthSafe');
+  const oldDepthSafe = material.userData.standardDepthSafe;
   geometry.setAttribute('aiSurfaceUv', uv); geometry.setAttribute('aiSurfaceMask', mask);
+  // Only fragment albedo is blended; vertex clip positions remain identical for depth-only fast path.
+  material.userData.standardDepthSafe = true;
   material.onBeforeCompile = (shader, renderer) => {
     oldHook.call(material, shader, renderer);
     shader.uniforms.aiPlaster = { value: texture };
@@ -66,6 +70,7 @@ diffuseColor.a*=vColor.a;
   return { eligibleVertices, restore() {
     if (restored) return; restored = true;
     material.onBeforeCompile = oldHook; material.customProgramCacheKey = oldKey; material.needsUpdate = true;
+    if (hadDepthSafe) material.userData.standardDepthSafe = oldDepthSafe; else delete material.userData.standardDepthSafe;
     if (oldUV) geometry.setAttribute('aiSurfaceUv', oldUV); else geometry.deleteAttribute('aiSurfaceUv');
     if (oldMask) geometry.setAttribute('aiSurfaceMask', oldMask); else geometry.deleteAttribute('aiSurfaceMask');
   } };

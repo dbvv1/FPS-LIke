@@ -38,6 +38,7 @@ export class AiMaterials {
       }
       wall.geometry.setAttribute('aiSurfaceUv', new THREE.BufferAttribute(uv,2));
       const originalPlaster = new THREE.Color(KIT.plaster);
+      wall.material.userData.standardDepthSafe = true;
       wall.material.onBeforeCompile = shader => {
         shader.uniforms.aiPlaster = {value:plaster}; shader.uniforms.aiOriginalPlaster = {value:originalPlaster};
         shader.vertexShader = 'attribute vec2 aiSurfaceUv; varying vec2 vAiSurfaceUv;\n' + shader.vertexShader;

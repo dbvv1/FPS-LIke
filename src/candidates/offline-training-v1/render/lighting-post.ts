@@ -14,13 +14,65 @@ export function aoKernel(count=16){
   });
 }
 
-/** Only world meshes occlude. UI, targeting and effects never enter the normal buffer. */
+function isRenderable(o: THREE.Object3D): boolean {
+  return Boolean((o as THREE.Mesh).isMesh || (o as THREE.Line).isLine || (o as THREE.Points).isPoints || (o as THREE.Sprite).isSprite);
+}
+
+function isDepthSkipMaterial(m: THREE.Material | undefined): boolean {
+  return !m || m.depthWrite === false;
+}
+
+function isStandardDepthSafe(m: THREE.Material | undefined): boolean {
+  return (
+    m instanceof THREE.MeshStandardMaterial &&
+    !m.transparent &&
+    !m.alphaTest &&
+    !m.alphaHash &&
+    !m.displacementMap &&
+    !m.clippingPlanes &&
+    m.side === THREE.FrontSide &&
+    m.depthWrite &&
+    m.depthTest &&
+    m.depthFunc === THREE.LessEqualDepth &&
+    !m.polygonOffset &&
+    !m.wireframe &&
+    !m.stencilWrite &&
+    (m.onBeforeCompile === THREE.Material.prototype.onBeforeCompile || m.userData?.standardDepthSafe === true)
+  );
+}
+
+type AlphaDepthBucket = {
+  key: string;
+  material: THREE.MeshDepthMaterial;
+  indices: number[];
+};
+
+export type LightingPostStats = {
+  depthFastPath: boolean;
+  pbrDepthDraws: number;
+  opaqueDepthDraws: number;
+  alphaDepthDraws: number;
+  skippedDepthObjects: number;
+  cacheRebuilds: number;
+};
+
+/** Only depth-writing world meshes occlude in SSAO; cached list avoids per-frame scene.traverse. */
 class WorldAO extends SSAOPass {
-  private hidden:THREE.Object3D[]=[];
+  private hidden: THREE.Object3D[] = [];
+  nonAoTargets: THREE.Object3D[] = [];
   _overrideVisibility(){
-    this.scene.traverse(o=>{if(o.visible&&((o as THREE.Mesh).isMesh||(o as THREE.Line).isLine||(o as THREE.Points).isPoints||(o as THREE.Sprite).isSprite)&&(!(o as THREE.Mesh).isMesh||renderRole(o)!=='world')){o.visible=false;this.hidden.push(o);}});
+    for (let i = 0; i < this.nonAoTargets.length; i++) {
+      const o = this.nonAoTargets[i]!;
+      if (o.visible) {
+        o.visible = false;
+        this.hidden.push(o);
+      }
+    }
   }
-  _restoreVisibility(){for(const o of this.hidden)o.visible=true;this.hidden.length=0;}
+  _restoreVisibility(){
+    for (let i = 0; i < this.hidden.length; i++) this.hidden[i]!.visible = true;
+    this.hidden.length = 0;
+  }
 }
 
 export function createLightingPost(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:THREE.PerspectiveCamera){
@@ -48,51 +100,264 @@ export function createLightingPost(renderer:THREE.WebGLRenderer,scene:THREE.Scen
   });
   const output=new OutputPass();
   const depthOnly=new THREE.MeshDepthMaterial({colorWrite:false});
+  const alphaDepthMaterials=new Map<string,THREE.MeshDepthMaterial>();
   for(const pass of [beauty,ao,grade,output])composer.addPass(pass);
+
   let disposed=false;
+  let cacheDirty=true;
+  let cachedRootCount=-1;
+
+  const objects: THREE.Object3D[] = [];
+  const savedVisible: boolean[] = [];
+  const worldFlags: boolean[] = [];
+  const opaqueDepthIndices: number[] = [];
+  const alphaBuckets: AlphaDepthBucket[] = [];
+  const fallbackDepthIndices: number[] = [];
+  const fallbackMaterials: THREE.Material[] = [];
+  const fallbackSavedColorWrite: boolean[] = [];
+  let skippedDepthCount = 0;
+
+  const stats: LightingPostStats = {
+    depthFastPath: true,
+    pbrDepthDraws: 0,
+    opaqueDepthDraws: 0,
+    alphaDepthDraws: 0,
+    skippedDepthObjects: 0,
+    cacheRebuilds: 0,
+  };
+
+  function getAlphaDepthMaterial(
+    alphaMap: THREE.Texture | null,
+    map: THREE.Texture | null,
+    alphaTest: number,
+    side: THREE.Side,
+  ): { key: string; material: THREE.MeshDepthMaterial } {
+    const key = `${alphaMap?.uuid ?? ''}:${map?.uuid ?? ''}:${alphaTest}:${side}`;
+    let mat = alphaDepthMaterials.get(key);
+    if (!mat) {
+      mat = new THREE.MeshDepthMaterial({
+        colorWrite: false,
+        alphaMap,
+        map,
+        alphaTest,
+        side,
+      });
+      alphaDepthMaterials.set(key, mat);
+    }
+    return { key, material: mat };
+  }
+
+  function rebuildCache() {
+    cacheDirty = false;
+    cachedRootCount = scene.children.length;
+    stats.cacheRebuilds++;
+
+    objects.length = 0;
+    savedVisible.length = 0;
+    worldFlags.length = 0;
+    opaqueDepthIndices.length = 0;
+    alphaBuckets.length = 0;
+    fallbackDepthIndices.length = 0;
+    fallbackMaterials.length = 0;
+    fallbackSavedColorWrite.length = 0;
+    ao.nonAoTargets.length = 0;
+    skippedDepthCount = 0;
+
+    const fallbackMatSet = new Set<THREE.Material>();
+
+    scene.traverse(object => {
+      if (!isRenderable(object)) return;
+      const index = objects.length;
+      const world = renderRole(object) === 'world';
+      objects.push(object);
+      savedVisible.push(object.visible);
+      worldFlags.push(world);
+
+      if (!world) {
+        ao.nonAoTargets.push(object);
+        return;
+      }
+
+      if (!(object as THREE.Mesh).isMesh) {
+        ao.nonAoTargets.push(object);
+        skippedDepthCount++;
+        return;
+      }
+
+      const mesh = object as THREE.Mesh;
+      const rawMat = mesh.material;
+      const mats = Array.isArray(rawMat) ? rawMat : [rawMat];
+
+      // Transparent decals / sky domes with depthWrite === false skip both SSAO normal buffer and depth rebuild.
+      if (mats.every(isDepthSkipMaterial)) {
+        ao.nonAoTargets.push(object);
+        skippedDepthCount++;
+        return;
+      }
+
+      // Standard opaque meshes (including fragment-only AI/groundWear shaders) share one MeshDepthMaterial pass.
+      if (!mesh.customDepthMaterial && mats.every(isStandardDepthSafe)) {
+        opaqueDepthIndices.push(index);
+        return;
+      }
+
+      // Alpha-tested foliage meshes with customDepthMaterial (leafDepth) or single-material alpha cutout.
+      const customDepth = mesh.customDepthMaterial;
+      if (customDepth instanceof THREE.MeshDepthMaterial && customDepth.alphaTest > 0) {
+        const entry = getAlphaDepthMaterial(customDepth.alphaMap, customDepth.map, customDepth.alphaTest, customDepth.side);
+        let bucket = alphaBuckets.find(b => b.key === entry.key);
+        if (!bucket) {
+          bucket = { key: entry.key, material: entry.material, indices: [] };
+          alphaBuckets.push(bucket);
+        }
+        bucket.indices.push(index);
+        return;
+      }
+
+      if (
+        mats.length === 1 &&
+        mats[0] instanceof THREE.MeshStandardMaterial &&
+        !mats[0].transparent &&
+        mats[0].alphaTest > 0 &&
+        mats[0].depthWrite &&
+        !mats[0].displacementMap &&
+        mats[0].onBeforeCompile === THREE.Material.prototype.onBeforeCompile
+      ) {
+        const m = mats[0];
+        const entry = getAlphaDepthMaterial(m.alphaMap, m.map, m.alphaTest, m.side);
+        let bucket = alphaBuckets.find(b => b.key === entry.key);
+        if (!bucket) {
+          bucket = { key: entry.key, material: entry.material, indices: [] };
+          alphaBuckets.push(bucket);
+        }
+        bucket.indices.push(index);
+        return;
+      }
+
+      // Exotic vertex-displaced / custom-shader depth writers only.
+      fallbackDepthIndices.push(index);
+      for (let i = 0; i < mats.length; i++) {
+        const m = mats[i];
+        if (m && !fallbackMatSet.has(m)) {
+          fallbackMatSet.add(m);
+          fallbackMaterials.push(m);
+          fallbackSavedColorWrite.push(m.colorWrite);
+        }
+      }
+    });
+  }
+
   function renderLayers(){
-    const objects:Array<{object:THREE.Object3D;visible:boolean;world:boolean}>=[];
-    const writes=new Map<THREE.Material,boolean>();
-    scene.traverse(object=>{if((object as THREE.Mesh).isMesh||(object as THREE.Line).isLine||(object as THREE.Points).isPoints||(object as THREE.Sprite).isSprite)objects.push({object,visible:object.visible,world:renderRole(object)==='world'});});
+    if (cacheDirty || scene.children.length !== cachedRootCount) rebuildCache();
+
+    const count = objects.length;
+    for (let i = 0; i < count; i++) savedVisible[i] = objects[i]!.visible;
+
     const background=scene.background,autoClear=renderer.autoClear,shadowUpdate=renderer.shadowMap.autoUpdate,override=scene.overrideMaterial;
     try{
-      for(const row of objects)row.object.visible=row.visible&&row.world;
+      for (let i = 0; i < count; i++) objects[i]!.visible = savedVisible[i]! && worldFlags[i]!;
       composer.render(0);
-      // Rebuild world depth on the default framebuffer with the actual source
-      // shaders (alpha tests/skinning included), without touching its graded color.
+
+      // Rebuild world depth on the default framebuffer without a second full-scene PBR pass:
+      // 1) depthWrite === false decals/sky are skipped completely;
+      // 2) standardDepthSafe opaque geometry uses lightweight depthOnly (MeshDepthMaterial);
+      // 3) alphaTest foliage uses lightweight alpha-masked leafDepth (MeshDepthMaterial).
       scene.background=null;renderer.autoClear=false;renderer.shadowMap.autoUpdate=false;
       renderer.setRenderTarget(null);renderer.clearDepth();
-      // Opaque Standard materials need only the same triangles/depth, not a second
-      // PBR lighting evaluation. Retain original shaders for any special surface.
-      const depthFastPath=objects.filter(row=>row.world).every(row=>{
-        const material=(row.object as THREE.Mesh).material;
-        return (Array.isArray(material)?material:[material]).every(m=>m instanceof THREE.MeshStandardMaterial&&!m.transparent&&!m.alphaTest&&!m.alphaHash&&!m.displacementMap&&!m.clippingPlanes&&m.side===THREE.FrontSide&&m.depthWrite&&m.depthTest&&m.depthFunc===THREE.LessEqualDepth&&!m.polygonOffset&&!m.wireframe&&!m.stencilWrite&&m.onBeforeCompile===THREE.Material.prototype.onBeforeCompile);
-      });
-      if(depthFastPath)scene.overrideMaterial=depthOnly;
-      for(const row of objects)if(row.world){
-        const material=(row.object as THREE.Mesh).material;
-        for(const m of Array.isArray(material)?material:[material])if(m&&!writes.has(m)){writes.set(m,m.colorWrite);m.colorWrite=false;}
+
+      for (let i = 0; i < count; i++) objects[i]!.visible = false;
+
+      let opaqueDraws = 0;
+      for (let i = 0; i < opaqueDepthIndices.length; i++) {
+        const idx = opaqueDepthIndices[i]!;
+        if (savedVisible[idx]) {
+          objects[idx]!.visible = true;
+          opaqueDraws++;
+        }
       }
-      renderer.render(scene,camera);
-      scene.overrideMaterial=override;
-      for(const [material,colorWrite] of writes)material.colorWrite=colorWrite;
+      if (opaqueDraws > 0) {
+        scene.overrideMaterial = depthOnly;
+        renderer.render(scene, camera);
+        for (let i = 0; i < opaqueDepthIndices.length; i++) objects[opaqueDepthIndices[i]!]!.visible = false;
+      }
+
+      let alphaDraws = 0;
+      for (let b = 0; b < alphaBuckets.length; b++) {
+        const bucket = alphaBuckets[b]!;
+        let bucketDraws = 0;
+        for (let i = 0; i < bucket.indices.length; i++) {
+          const idx = bucket.indices[i]!;
+          if (savedVisible[idx]) {
+            objects[idx]!.visible = true;
+            bucketDraws++;
+          }
+        }
+        if (bucketDraws > 0) {
+          alphaDraws += bucketDraws;
+          scene.overrideMaterial = bucket.material;
+          renderer.render(scene, camera);
+          for (let i = 0; i < bucket.indices.length; i++) objects[bucket.indices[i]!]!.visible = false;
+        }
+      }
+
+      let pbrDepthDraws = 0;
+      if (fallbackDepthIndices.length > 0) {
+        for (let i = 0; i < fallbackDepthIndices.length; i++) {
+          const idx = fallbackDepthIndices[i]!;
+          if (savedVisible[idx]) {
+            objects[idx]!.visible = true;
+            pbrDepthDraws++;
+          }
+        }
+        if (pbrDepthDraws > 0) {
+          scene.overrideMaterial = override;
+          for (let i = 0; i < fallbackMaterials.length; i++) {
+            const m = fallbackMaterials[i]!;
+            fallbackSavedColorWrite[i] = m.colorWrite;
+            m.colorWrite = false;
+          }
+          renderer.render(scene, camera);
+          for (let i = 0; i < fallbackMaterials.length; i++) fallbackMaterials[i]!.colorWrite = fallbackSavedColorWrite[i]!;
+          for (let i = 0; i < fallbackDepthIndices.length; i++) objects[fallbackDepthIndices[i]!]!.visible = false;
+        }
+      }
+
+      stats.depthFastPath = pbrDepthDraws === 0;
+      stats.pbrDepthDraws = pbrDepthDraws;
+      stats.opaqueDepthDraws = opaqueDraws;
+      stats.alphaDepthDraws = alphaDraws;
+      stats.skippedDepthObjects = skippedDepthCount;
+
+      scene.overrideMaterial = override;
       // Render cues in their original shader/toneMapped/depth semantics. Neither
       // the world AO nor the world color grade is multiplied into their pixels.
-      for(const row of objects)row.object.visible=row.visible&&!row.world;
-      renderer.render(scene,camera);
+      for (let i = 0; i < count; i++) objects[i]!.visible = savedVisible[i]! && !worldFlags[i]!;
+      renderer.render(scene, camera);
     }finally{
-      for(const [material,colorWrite] of writes)material.colorWrite=colorWrite;
-      for(const row of objects)row.object.visible=row.visible;
+      for (let i = 0; i < fallbackMaterials.length; i++) fallbackMaterials[i]!.colorWrite = fallbackSavedColorWrite[i]!;
+      for (let i = 0; i < count; i++) objects[i]!.visible = savedVisible[i]!;
       scene.overrideMaterial=override;scene.background=background;renderer.autoClear=autoClear;renderer.shadowMap.autoUpdate=shadowUpdate;
     }
   }
   return {
+    stats,
+    invalidate(){cacheDirty=true;},
     resize(width:number,height:number,pixelRatio:number){composer.setPixelRatio(pixelRatio);composer.setSize(width,height);ao.setSize(Math.max(1,Math.floor(width*pixelRatio/2)),Math.max(1,Math.floor(height*pixelRatio/2)));},
     render(){
       ao.ssaoMaterial.uniforms['cameraProjectionMatrix']!.value.copy(camera.projectionMatrix);
       ao.ssaoMaterial.uniforms['cameraInverseProjectionMatrix']!.value.copy(camera.projectionMatrixInverse);
       renderLayers();
     },
-    dispose(){if(disposed)return;disposed=true;depthOnly.dispose();ao.ssaoMaterial.dispose();ao.noiseTexture.dispose();for(const pass of [beauty,ao,grade,output])pass.dispose();composer.dispose();}
+    dispose(){
+      if(disposed)return;
+      disposed=true;
+      depthOnly.dispose();
+      for(const mat of alphaDepthMaterials.values())mat.dispose();
+      alphaDepthMaterials.clear();
+      ao.ssaoMaterial.dispose();
+      ao.noiseTexture.dispose();
+      for(const pass of [beauty,ao,grade,output])pass.dispose();
+      composer.dispose();
+    }
   };
 }

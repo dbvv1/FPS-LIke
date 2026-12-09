@@ -181,9 +181,43 @@ export function createWallGrime() {
   return { texture, material };
 }
 
+/** Merges all 8 courtyard wall-foot grime decal planes into a single static draw call. */
+export function wallGrimeGeometry(faces: readonly CourtyardFace[]): THREE.BufferGeometry | null {
+  if (!faces.length) return null;
+  const pieces: THREE.BufferGeometry[] = [];
+  for (const face of faces) {
+    const plane = new THREE.PlaneGeometry(face.width, 1.2);
+    const planeUv = plane.getAttribute('uv');
+    const repeat = Math.max(1, face.width / 4);
+    for (let i = 0; i < planeUv.count; i++) planeUv.setX(i, planeUv.getX(i) * repeat);
+    planeUv.needsUpdate = true;
+    plane.rotateY(face.rotationY);
+    plane.translate(face.center.x, 0.6, face.center.z);
+    pieces.push(plane);
+  }
+  const merged = mergeGeometries(pieces, false);
+  for (const piece of pieces) piece.dispose();
+  return merged;
+}
+
+/** Merges static axis-aligned box placements sharing a single material into one static BufferGeometry. */
+export function mergeBoxSpecs(specs: ReadonlyArray<{ pos: readonly number[]; scale: readonly number[] }>): THREE.BufferGeometry | null {
+  if (!specs.length) return null;
+  const pieces: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i]!;
+    const box = new THREE.BoxGeometry(spec.scale[0]!, spec.scale[1]!, spec.scale[2]!);
+    box.translate(spec.pos[0]!, spec.pos[1]!, spec.pos[2]!);
+    pieces.push(box);
+  }
+  const merged = mergeGeometries(pieces, false);
+  for (const piece of pieces) piece.dispose();
+  return merged;
+}
+
 /**
  * Thin proud seams and a contact plinth. Merged into a single draw so the wall
- * relief costs one call while still catching the directional shadow.
+ * relief costs one call while still catching directional light.
  */
 export function wallSeamGeometry(faces: readonly CourtyardFace[]): THREE.BufferGeometry | null {
   const pieces: THREE.BufferGeometry[] = [];

@@ -245,6 +245,7 @@ class DressingBuilder {
     this.dark = this.material(new THREE.MeshStandardMaterial({ color: 0x121b1e, roughness: .98, metalness: .02 }));
     this.wood = this.material(new THREE.MeshStandardMaterial({ color: 0x514435, roughness: .97, metalness: 0, flatShading: true }));
     this.deadLeaf = this.material(new THREE.MeshStandardMaterial({ color: 0x685535, roughness: .98, metalness: 0, flatShading: true }));
+    for (const detail of [this.lamp, this.hazard, this.targetPaper, this.deadLeaf, this.dark]) detail.userData.noShadow = true;
 
     this.greens = [0x334b2a, 0x4d6937, 0x708b4d].map(color => this.material(
       new THREE.MeshStandardMaterial({ color, roughness: .93, metalness: 0, flatShading: true })));
@@ -662,7 +663,9 @@ function mergeStaticMeshes(root: THREE.Group, track: Tracked) {
     if (group.depthMaterial) mesh.customDepthMaterial = group.depthMaterial;
     if (group.foliage) mesh.userData.foliage = true;
     const source = group.meshes[0]!;
-    mesh.castShadow = source.castShadow; mesh.receiveShadow = source.receiveShadow;
+    const noShadow = Boolean(group.material.userData?.noShadow);
+    if (noShadow) mesh.userData.noShadow = true;
+    mesh.castShadow = !noShadow && source.castShadow; mesh.receiveShadow = source.receiveShadow;
     mesh.renderOrder = source.renderOrder; mesh.visible = source.visible;
     track.geometry(merged); root.add(mesh);
     for (const original of group.meshes) { replaced.add(original.geometry); original.parent?.remove(original); }
