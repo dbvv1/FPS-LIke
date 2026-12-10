@@ -41,3 +41,28 @@
 .utility-slot[data-state=deploying]{border-color:#edbc78}
 .utility-slot[data-state=deploying] em{color:#edbc78}
 .utility-slot[data-state=empty]{opacity:.55}
+
+/* Tactical rotating 2D radar, directional threat arcs, killfeed, and squad radio feed. */
+.radar-panel{position:absolute;top:92px;left:32px;display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none}
+#tactical-radar{width:168px;height:168px;display:block;filter:drop-shadow(0 6px 16px #0007)}
+.radar-caption{display:flex;justify-content:space-between;align-items:center;width:154px;padding:3px 8px;background:#081820cc;border:1px solid #96beb830;border-radius:2px;font-size:10px;letter-spacing:.8px;color:#cfe0db}
+.radar-caption em{font-style:normal;font-size:9px;color:#f1c486;letter-spacing:1.2px;font-variant-numeric:tabular-nums}
+#threat-canvas{position:absolute;left:50%;top:50%;width:156px;height:156px;transform:translate(-50%,-50%);pointer-events:none}
+.killfeed{position:absolute;top:94px;right:34px;display:flex;flex-direction:column;align-items:flex-end;gap:5px;pointer-events:none}
+.kill-row{display:flex;align-items:center;gap:8px;padding:4px 10px;background:#081820d8;border:1px solid #98c0ba30;border-right:2px solid #6fd3c6;border-radius:2px;font-size:10px;letter-spacing:.6px;font-variant-numeric:tabular-nums;box-shadow:0 3px 10px #0006}
+.kill-row[data-self=true]{border-color:#edbc7888;border-right-color:#edbc78;background:#132932e8}
+.kill-row b{font-weight:700}
+.kf-self{color:#ffd596}
+.kf-ally{color:#6fd3c6}
+.kf-enemy{color:#ff7e6b}
+.kf-weapon{color:#9eb7b6;font-size:9px;letter-spacing:1px}
+.kf-weapon i{font-style:normal;color:#ffcd7e;font-weight:700}
+.radio-feed{position:absolute;top:296px;left:34px;display:flex;flex-direction:column;gap:5px;max-width:230px;pointer-events:none}
+.radio-row{display:flex;align-items:baseline;gap:6px;padding:4px 9px;background:#081820c9;border-left:2px solid #6fd3c6;font-size:10px;line-height:1.4;color:#d6e6e1;text-shadow:0 1px 3px #000}
+.radio-row b{color:#6fd3c6;font-size:9px;letter-spacing:.6px;flex-shrink:0}
+.radio-row[data-tone=warn]{border-left-color:#edbc78}
+.radio-row[data-tone=warn] b{color:#edbc78}
+.radio-row[data-tone=alert]{border-left-color:#ff7e6b;background:#171d24d8}
+.radio-row[data-tone=alert] b{color:#ff947f}
+@media(max-width:850px){.radar-panel{top:74px;left:18px}#tactical-radar{width:136px;height:136px}.radar-caption{width:130px}.radio-feed{top:244px;left:18px}.killfeed{top:76px;right:18px}}
+@media(max-width:620px){.radar-panel,.radio-feed,.killfeed{display:none}}

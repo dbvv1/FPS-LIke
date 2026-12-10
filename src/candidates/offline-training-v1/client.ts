@@ -91,7 +91,7 @@ function next() {
   resultRevealAt = null; previousState = null; game.nextRound(); invalidateTickCache();
   const fresh = cachedState = game.state, local = player(fresh);
   controls.reset(local); sound.reset(); view.reset(); hud.reset();
-  hud.menu(true, fresh, local); hud.update(fresh, local, performance.now()); void resume();
+  hud.menu(true, fresh, local); hud.update(fresh, local, performance.now(), controls.yaw, game.observe(local.id)); void resume();
 }
 async function restart() {
   if (!ready || restarting) return;
@@ -201,12 +201,15 @@ function frame(now: number) {
       view.render(visual, visualActor, controls.yaw, controls.pitch, now, dt);
       if (stateDirty) {
         stateDirty = false;
-        const observedSounds = game.observe(actor.id).sounds;
+        const observed = game.observe(actor.id);
+        const observedSounds = observed.sounds;
         cachedAudibleIds.length = observedSounds.length;
         for (let i = 0; i < observedSounds.length; i++) cachedAudibleIds[i] = observedSounds[i]!.id;
-        hud.update(state, actor, now);
+        hud.update(state, actor, now, controls.yaw, observed);
         if (match) matchPanel!.update(state, actor, match.summary);
         sound.update(state, actor, controls.yaw, cachedAudibleIds);
+      } else if (running) {
+        (hud as { syncOrientation?: (yaw: number) => void }).syncOrientation?.(controls.yaw);
       }
       const debugNode = document.getElementById('debug-state')!;
       if (debugDirty || !debugNode.hidden) {
