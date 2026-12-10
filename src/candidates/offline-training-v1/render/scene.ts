@@ -4,14 +4,14 @@ import { AiMaterials, FullAiMaterials, aiMaterialsEnabled } from './ai-materials
 import { fullAiMaterialsEnabled, type KitSurface } from './ai-surface.js';
 import { createLightingPost } from './lighting-post.js';
 import { createCourtyardSky, type CourtyardSky } from './courtyard-sky.js';
-import { addCourtyardDressing, dressingEnabled, DRESSING_ID } from './courtyard-dressing.js';
+import { addCourtyardDressing, CourtyardPbrPack, dressingEnabled, DRESSING_ID } from './courtyard-dressing.js';
 import { LIGHTING_ID, lightingEnabled, renderRole } from './lighting-style.js';
 import { ArtStandards, artEnabled, type ArtSlot } from './art-standards.js';
 import { KIT, environmentEnabled, makeKitWall, kitTexture, floorPixels, kitBudget, createWallGrime, courtyardFaces, wallGrimeGeometry, wallSeamGeometry, mergeBoxSpecs } from './environment-kit.js';
 import { groundLevels, groundUV, createGroundSurface } from './ground.js';
 import { YARD, wallStrip } from './yard.js';
 import { BallisticVfx, createVolumetricSmokeMaterial, createSonarDomeMaterial, Feedback, writeUtilityVisuals, type ActorReaction, type ShotEffect, type TacticalVisuals } from './feedback.js';
-import { targetTriangles, writeTargetGeometry, targetColor } from './target.js';
+import { buildTacticalOperatorGeometry } from './target.js';
 import { MAP } from '../content/map.js';
 import { type Actor, type GameState } from '../sim/types.js';
 import { weaponParts, writeWeaponPose, weaponMesh, writeWeaponPartPosition, updateWeaponArmBuffers, weaponMuzzle, type WeaponPoseState } from './weapon.js';
@@ -42,10 +42,12 @@ export class View {
   private dressing = this.environment && dressingEnabled(globalThis.location?.search ?? '');
   private environmentPresented = false;
   private artPresented = false;
+  private pbrPresented = false;
   private aiMaterials: AiMaterials | FullAiMaterials | undefined;
+  private pbrPack: CourtyardPbrPack | undefined;
   private art: ArtStandards | undefined;
   private artSlots: ArtSlot[] = [];
-  get info() { return { ...(this.aiMaterials ? { materials: this.aiMaterials.info } : {}), lighting: { id:this.lighting?LIGHTING_ID:'baseline', environment:this.lighting?(this.dressing?'hemisphere-and-sky':'hemisphere-and-ambient'):'hemisphere', ao:this.lighting?'deterministic-ssao-half-resolution':'none', grade:this.lighting?'cool-shadows-warm-highlights':'none' }, ...(this.art ? { art: { ...this.art.info, active: this.artPresented } } : {}), ...(this.environment ? { environment: { id: KIT.id, active: this.environmentPresented, budget: kitBudget(MAP.walls.length), evidence: 'offline-estimate' } } : {}), ...(this.dressing ? { dressing: { id: DRESSING_ID, active: this.environmentPresented } } : {}), memory: { ...this.renderer.info.memory }, calls: this.renderer.info.render.calls }; }
+  get info() { return { ...(this.aiMaterials ? { materials: this.aiMaterials.info } : {}), lighting: { id:this.lighting?LIGHTING_ID:'baseline', environment:this.lighting?(this.dressing?'hemisphere-and-sky':'hemisphere-and-ambient'):'hemisphere', ao:this.lighting?'deterministic-ssao-half-resolution':'none', grade:this.lighting?'cool-shadows-warm-highlights':'none' }, ...(this.pbrPack || this.sky ? { pbrPipeline: { pack: this.pbrPack?.info ?? null, sky: this.sky?.info ?? null, toneMapping: 'ACESFilmicToneMapping', shadowMapSize: [2048, 2048] } } : {}), ...(this.art ? { art: { ...this.art.info, active: this.artPresented } } : {}), ...(this.environment ? { environment: { id: KIT.id, active: this.environmentPresented, budget: kitBudget(MAP.walls.length), evidence: 'offline-estimate' } } : {}), ...(this.dressing ? { dressing: { id: DRESSING_ID, active: this.environmentPresented && this.pbrPresented } } : {}), memory: { ...this.renderer.info.memory }, calls: this.renderer.info.render.calls }; }
   readonly renderer!: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(80, 1, 0.05, 100);
@@ -53,14 +55,19 @@ export class View {
   private ballistics!: BallisticVfx;
   private impacts: THREE.Mesh[] = [];
   private smokes: { group: THREE.Group; shell: THREE.Mesh<THREE.IcosahedronGeometry, THREE.ShaderMaterial>; core: THREE.Mesh<THREE.IcosahedronGeometry, THREE.ShaderMaterial> }[] = [];
-  private recons: { group: THREE.Group; body: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>; ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>; dome: THREE.Mesh<THREE.IcosahedronGeometry, THREE.ShaderMaterial> }[] = [];
+  private recons: { group: THREE.Group; body: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>; ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>; dome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> }[] = [];
   private revealMarkers: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>[] = [];
   private smokeVeil: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> | null = null;
   private actors = new Map<string, THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>>();
+  private operatorGeoFriendly: THREE.BufferGeometry | null = null;
+  private operatorGeoEnemy: THREE.BufferGeometry | null = null;
+  private operatorMat: THREE.MeshStandardMaterial | null = null;
+  private weaponFlashMats: THREE.MeshStandardMaterial[] = [];
   private weapon = new THREE.Group();
   private rifle = new THREE.Group();
   private pistol = new THREE.Group();
-  private flash = new THREE.Mesh(new THREE.SphereGeometry(0.065, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffda73, depthTest: false }));
+  private flash = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe28a, depthTest: false }));
+  private muzzleLight = new THREE.SpotLight(0xffa63d, 0, 15.0, Math.PI * 0.48, 0.42, 1.35);
   private bomb = new THREE.Group();
   private geometries = new Set<THREE.BufferGeometry>();
   private materials = new Set<THREE.Material>();
@@ -70,6 +77,7 @@ export class View {
   private rolesDirty = true;
   private lastArtState = '';
   private lastMaterialState = '';
+  private lastPbrState = '';
   constructor(canvas: HTMLCanvasElement, captureSize?: { width: number; height: number }) {
     this.captureSize = captureSize;
     this.geometries.add(this.flash.geometry); this.materials.add(this.flash.material);
@@ -83,8 +91,8 @@ export class View {
       this.scene.fog = new THREE.Fog(fog, this.lighting ? 46 : 32, this.lighting ? 118 : 80);
       // Sky and ground bounce only. The single sun still carries the modelling and
       // the long shadows; no second directional or broad omni light is added.
-      this.scene.add(new THREE.HemisphereLight(this.lighting?0x9fbcd8:0xb9e7ff, this.lighting?0x6a6352:0x32413b, this.lighting?0.62:2.1));
-      const sun = new THREE.DirectionalLight(this.lighting?0xffe4b8:0xffdba8, this.lighting?3.55:2.6);
+      this.scene.add(new THREE.HemisphereLight(this.lighting?0x9cb9d6:0xb9e7ff, this.lighting?0x585245:0x32413b, this.lighting?0.50:2.1));
+      const sun = new THREE.DirectionalLight(this.lighting?0xffe5bc:0xffdba8, this.lighting?3.85:2.6);
       // Sun from the rear-right: the west wall and north training wall keep a
       // continuous lit face, while the canopy side falls into a readable cool
       // shade instead of a single black wall.
@@ -92,18 +100,22 @@ export class View {
       this.scene.add(sun); this.scene.add(sun.target);
       if(this.lighting){
         sun.target.position.set(0, 0, -1); sun.target.updateMatrixWorld();
-        this.renderer.toneMapping=THREE.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.02;
+        this.renderer.toneMapping=THREE.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.03;
         this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;
         sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
         // The shadow frustum covers the training floor only; the far wall
         // caps and the observation block stay outside it, keeping texels dense.
         Object.assign(sun.shadow.camera,{left:-17,right:17,top:17,bottom:-17,near:1,far:70});
         sun.shadow.camera.updateProjectionMatrix();sun.shadow.normalBias=.03;sun.shadow.bias=-.00016;
-        this.sky=createCourtyardSky(this.renderer,sun.position);
+        this.sky=createCourtyardSky(this.renderer,sun.position,envTex=>{
+          this.scene.environment=envTex;
+          this.scene.environmentIntensity=.60;
+          this.rolesDirty=true;
+        });
         this.scene.add(this.sky.mesh);
         this.geometries.add(this.sky.mesh.geometry);this.materials.add(this.sky.mesh.material);
         if(this.sky.environment){
-          this.scene.environment=this.sky.environment.texture;this.scene.environmentIntensity=.45;
+          this.scene.environment=this.sky.environment.texture;this.scene.environmentIntensity=.48;
         }
         this.post=createLightingPost(this.renderer,this.scene,this.camera);
       }
@@ -276,7 +288,18 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     bombStrip.userData.noShadow = true;
     this.scene.add(this.bomb);
     this.makeWeapon(this.rifle, false); this.makeWeapon(this.pistol, true);
-    this.weapon.add(this.rifle, this.pistol, this.flash, this.ballistics.muzzleStar); this.flash.position.set(0.01, 0.03, -0.7); this.flash.visible = false;
+    if (this.dressing && typeof window !== 'undefined') {
+      this.pbrPack = new CourtyardPbrPack();
+      void this.pbrPack.start({
+        floor: material,
+        walls: aiWalls,
+        scene: this.scene,
+        weapons: [this.rifle, this.pistol],
+        maxAnisotropy: this.renderer.capabilities?.getMaxAnisotropy?.() ?? 4,
+      });
+    }
+    this.weapon.add(this.rifle, this.pistol, this.flash, this.muzzleLight, this.muzzleLight.target, this.ballistics.muzzleStar); this.flash.position.set(0.01, 0.03, -0.7); this.flash.visible = false;
+    this.muzzleLight.position.set(0.04, 0.05, -0.74); this.muzzleLight.target.position.set(0.01, -0.02, -3.2); this.muzzleLight.intensity = 0;
     this.weapon.userData.lightingCue=true;
     this.camera.add(this.weapon); this.scene.add(this.camera);
     if (artEnabled(globalThis.location?.search ?? '')) { this.art = new ArtStandards(this.scene, this.artSlots, undefined, undefined, this.aiMaterials instanceof FullAiMaterials ? this.aiMaterials.registerArt : undefined); void this.art.start(); }
@@ -298,18 +321,36 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     const group = new THREE.Group();
     group.visible = false;
     group.userData.lightingCue = true;
-    const shell = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(1, 4),
-      createVolumetricSmokeMaterial(1.08),
-    );
+    const lobeGeo = new THREE.IcosahedronGeometry(1, 3);
+    const shellMat = createVolumetricSmokeMaterial(1.18);
+    // Multi-lobe staggered cumulus bank kept strictly within 0.84m unit radius so near billows
+    // and taller crown puffs create layered depth without clipping courtyard walls.
+    const shell = new THREE.Mesh(lobeGeo, shellMat);
+    shell.position.set(0, 0.28, -0.04);
+    shell.scale.set(0.52, 0.48, 0.52);
     const core = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.78, 3),
-      createVolumetricSmokeMaterial(1.72),
+      new THREE.IcosahedronGeometry(0.52, 3),
+      createVolumetricSmokeMaterial(1.48),
     );
+    core.position.set(0.02, -0.04, 0.12);
+    core.scale.set(0.96, 0.80, 0.96);
+    const lobeSpecs: ReadonlyArray<readonly [readonly [number, number, number], readonly [number, number, number]]> = [
+      [[-0.34, -0.02, 0.18], [0.42, 0.38, 0.42]],
+      [[0.34, 0.10, -0.14], [0.43, 0.40, 0.43]],
+      [[-0.12, 0.26, -0.26], [0.40, 0.38, 0.40]],
+    ];
     shell.userData.noShadow = true; core.userData.noShadow = true;
-    group.add(core, shell); this.scene.add(group);
-    this.geometries.add(shell.geometry); this.geometries.add(core.geometry);
-    this.materials.add(shell.material); this.materials.add(core.material);
+    group.add(core, shell);
+    for (const [pos, sc] of lobeSpecs) {
+      const lobe = new THREE.Mesh(lobeGeo, shellMat);
+      lobe.position.set(pos[0], pos[1], pos[2]);
+      lobe.scale.set(sc[0], sc[1], sc[2]);
+      lobe.userData.noShadow = true;
+      group.add(lobe);
+    }
+    this.scene.add(group);
+    this.geometries.add(lobeGeo); this.geometries.add(core.geometry);
+    this.materials.add(shellMat); this.materials.add(core.material);
     this.smokes.push({ group, shell, core });
   }
   private allocateReconVisual() {
@@ -318,7 +359,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     group.userData.lightingCue = true;
     const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), new THREE.MeshBasicMaterial({ color: 0x5ce0d2 }));
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.0, 48), new THREE.MeshBasicMaterial({ color: 0x5ce0d2, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false }));
-    const dome = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 3), createSonarDomeMaterial());
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), createSonarDomeMaterial());
     body.material.toneMapped = false; ring.material.toneMapped = false;
     ring.rotation.x = -Math.PI / 2;
     body.userData.noShadow = true; ring.userData.noShadow = true; dome.userData.noShadow = true;
@@ -354,12 +395,137 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     return mesh;
   }
   private makeWeapon(parent: THREE.Group, pistol: boolean) {
+    type StaticBucketKey = 'gunmetal' | 'anodized' | 'fabric';
+    const staticBuckets: Record<StaticBucketKey, { pos: number[]; norm: number[]; uv: number[]; col: number[] }> = {
+      gunmetal: { pos: [], norm: [], uv: [], col: [] },
+      anodized: { pos: [], norm: [], uv: [], col: [] },
+      fabric: { pos: [], norm: [], uv: [], col: [] },
+    };
+    const colTmp = new THREE.Color();
+
     for (const part of weaponParts(pistol ? 'pistol' : 'rifle')) {
       const data=weaponMesh(part),positions:number[]=[],triList:number[]=[];
       for(const face of data.faces)for(let i=1;i<face.length-1;i++)for(const index of [face[0]!,face[i]!,face[i+1]!]){positions.push(...data.vertices[index]!);triList.push(index);}
-      const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
+      // Compute crease-angle smooth vertex normals so foreground hands/gloves & rounded weapon surfaces shade smoothly
+      const vCount = data.vertices.length;
+      const smoothN = new Float32Array(vCount * 3);
+      const triCount = triList.length / 3;
+      const faceN = new Float32Array(triCount * 3);
+      for (let t = 0; t < triCount; t++) {
+        const i0 = triList[t * 3]!, i1 = triList[t * 3 + 1]!, i2 = triList[t * 3 + 2]!;
+        const a = data.vertices[i0]!, b = data.vertices[i1]!, c = data.vertices[i2]!;
+        const cbx = c[0]! - b[0]!, cby = c[1]! - b[1]!, cbz = c[2]! - b[2]!;
+        const abx = a[0]! - b[0]!, aby = a[1]! - b[1]!, abz = a[2]! - b[2]!;
+        const nx = cby * abz - cbz * aby, ny = cbz * abx - cbx * abz, nz = cbx * aby - cby * abx;
+        smoothN[i0 * 3]! += nx; smoothN[i0 * 3 + 1]! += ny; smoothN[i0 * 3 + 2]! += nz;
+        smoothN[i1 * 3]! += nx; smoothN[i1 * 3 + 1]! += ny; smoothN[i1 * 3 + 2]! += nz;
+        smoothN[i2 * 3]! += nx; smoothN[i2 * 3 + 1]! += ny; smoothN[i2 * 3 + 2]! += nz;
+        const len = Math.hypot(nx, ny, nz) || 1;
+        faceN[t * 3] = nx / len; faceN[t * 3 + 1] = ny / len; faceN[t * 3 + 2] = nz / len;
+      }
+      for (let i = 0; i < vCount; i++) {
+        const len = Math.hypot(smoothN[i * 3]!, smoothN[i * 3 + 1]!, smoothN[i * 3 + 2]!) || 1;
+        smoothN[i * 3]! /= len; smoothN[i * 3 + 1]! /= len; smoothN[i * 3 + 2]! /= len;
+      }
+      const normals = new Float32Array(triList.length * 3);
+      const uvs = new Float32Array(triList.length * 2);
+      for (let t = 0; t < triCount; t++) {
+        const fx = faceN[t * 3]!, fy = faceN[t * 3 + 1]!, fz = faceN[t * 3 + 2]!;
+        const ax = Math.abs(fx), ay = Math.abs(fy), az = Math.abs(fz);
+        for (let k = 0; k < 3; k++) {
+          const vIdx = triList[t * 3 + k]!;
+          const vi = vIdx * 3;
+          const sx = smoothN[vi]!, sy = smoothN[vi + 1]!, sz = smoothN[vi + 2]!;
+          const smoothThreshold = part.arm || /^(support|trigger)-/.test(part.id ?? '') ? 0.18 : 0.45;
+          const useSmooth = (fx * sx + fy * sy + fz * sz) >= smoothThreshold;
+          const o = (t * 3 + k) * 3;
+          normals[o] = useSmooth ? sx : fx;
+          normals[o + 1] = useSmooth ? sy : fy;
+          normals[o + 2] = useSmooth ? sz : fz;
+          const vtx = data.vertices[vIdx]!;
+          const uo = (t * 3 + k) * 2;
+          if (ax >= ay && ax >= az) {
+            uvs[uo] = vtx[2]! * 3.4;
+            uvs[uo + 1] = vtx[1]! * 3.4;
+          } else if (ay >= az) {
+            uvs[uo] = vtx[0]! * 3.4;
+            uvs[uo + 1] = vtx[2]! * 3.4;
+          } else {
+            uvs[uo] = vtx[0]! * 3.4;
+            uvs[uo + 1] = vtx[1]! * 3.4;
+          }
+        }
+      }
+      const partId = part.id ?? '';
+      const isEmissiveSight = /^(rx24-holo-reticle-|pistol-front-dot$)/.test(partId);
+      const isHoloLens = partId === 'rx24-holo-lens';
+      const isHandOrFabric =
+        Boolean(part.arm) ||
+        /^(support|trigger)-/.test(partId) ||
+        part.color === 0x3e4742 ||
+        part.color === 0x22272c ||
+        part.color === 0x1b2126 ||
+        part.color === 0x14181d ||
+        part.color === 0x2d373f ||
+        part.color === 0x262b30 ||
+        part.color === 0x2f373c ||
+        part.color === 0x171a1e ||
+        part.color === 0x947851 ||
+        part.color === 0x314c55;
+      const isPolymerOrAnodized =
+        /^rx24-(peq-|holo-pillar-|holo-hood-|holo-battery)/.test(partId) ||
+        /(grip|stock-pad|rail-cover|rail-mod)/.test(partId);
+
+      // Batch rigid non-animated opaque weapon parts into 3 PBR material draws (saves ~38 WebGL2 draw calls/frame)
+      if (!part.arm && !part.role && !isEmissiveSight && !isHoloLens) {
+        const key: StaticBucketKey = isHandOrFabric ? 'fabric' : isPolymerOrAnodized ? 'anodized' : 'gunmetal';
+        const bucket = staticBuckets[key];
+        const tilt = part.tilt ?? 0;
+        const cosT = Math.cos(tilt), sinT = Math.sin(tilt);
+        const [px, py, pz] = part.position;
+        colTmp.setHex(part.color);
+        const vertCount = triList.length;
+        for (let v = 0; v < vertCount; v++) {
+          const vx = positions[v * 3]!, vy = positions[v * 3 + 1]!, vz = positions[v * 3 + 2]!;
+          bucket.pos.push(vx + px, vy * cosT - vz * sinT + py, vy * sinT + vz * cosT + pz);
+          const nx = normals[v * 3]!, ny = normals[v * 3 + 1]!, nz = normals[v * 3 + 2]!;
+          bucket.norm.push(nx, ny * cosT - nz * sinT, ny * sinT + nz * cosT);
+          bucket.uv.push(uvs[v * 2]!, uvs[v * 2 + 1]!);
+          bucket.col.push(colTmp.r, colTmp.g, colTmp.b);
+        }
+        continue;
+      }
+
+      const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+      geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
       if (part.arm) geometry.computeBoundingSphere();
-      const mesh=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color:part.color,roughness:.8,metalness:.12}));
+      let partMat: THREE.Material;
+      if (isEmissiveSight) {
+        const basic = new THREE.MeshBasicMaterial({ color: part.color });
+        basic.toneMapped = false;
+        partMat = basic;
+      } else if (isHoloLens) {
+        partMat = new THREE.MeshStandardMaterial({
+          color: 0x3b6878,
+          roughness: 0.08,
+          metalness: 0.25,
+          transparent: true,
+          opacity: 0.30,
+          depthWrite: false,
+        });
+      } else {
+        const std = new THREE.MeshStandardMaterial({
+          color: part.color,
+          roughness: isHandOrFabric ? 0.88 : isPolymerOrAnodized ? 0.56 : 0.34,
+          metalness: isHandOrFabric ? 0.02 : isPolymerOrAnodized ? 0.28 : 0.78,
+        });
+        if (!isHandOrFabric) {
+          std.userData.weaponSurface = isPolymerOrAnodized ? 'anodized' : 'gunmetal';
+        }
+        partMat = std;
+      }
+      const mesh = new THREE.Mesh(geometry, partMat);
       mesh.position.set(...part.position);mesh.rotation.x=part.tilt??0;mesh.userData.part=part;
       if (part.arm) {
         mesh.userData.triIndices = new Uint16Array(triList);
@@ -368,13 +534,40 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
       parent.add(mesh);
       this.geometries.add(geometry);this.materials.add(mesh.material);
     }
+
+    for (const key of ['gunmetal', 'anodized', 'fabric'] as const) {
+      const b = staticBuckets[key];
+      if (!b.pos.length) continue;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+      geometry.setAttribute('normal', new THREE.Float32BufferAttribute(b.norm, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+      const std = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: key === 'fabric' ? 0.82 : key === 'anodized' ? 0.44 : 0.28,
+        metalness: key === 'fabric' ? 0.03 : key === 'anodized' ? 0.38 : 0.84,
+      });
+      if (key !== 'fabric') {
+        std.userData.weaponSurface = key;
+        this.weaponFlashMats.push(std);
+      }
+      const mesh = new THREE.Mesh(geometry, std);
+      mesh.userData.staticWeaponBatch = true;
+      parent.add(mesh);
+      this.geometries.add(geometry);
+      this.materials.add(std);
+    }
   }
   private syncSceneRoles() {
     const artState = this.art?.info.state ?? '';
     const materialState = this.aiMaterials?.info.state ?? '';
-    if (artState !== this.lastArtState || materialState !== this.lastMaterialState) {
+    const pbrState = this.pbrPack?.info.state ?? '';
+    if (artState !== this.lastArtState || materialState !== this.lastMaterialState || pbrState !== this.lastPbrState) {
       this.lastArtState = artState;
       this.lastMaterialState = materialState;
+      this.lastPbrState = pbrState;
       this.rolesDirty = true;
     }
     if (!this.rolesDirty) return;
@@ -392,6 +585,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
         }
       }
     });
+    this.pbrPack?.syncArtStandards(this.scene);
     this.post?.invalidate();
   }
   resize() {
@@ -401,7 +595,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     this.post?.resize(w,h,this.renderer.getPixelRatio());
   }
   render(state: GameState, player: Actor, yaw: number, pitch: number, now: number, _dt: number, observer?: ObserverCamera) {
-    this.environmentPresented = false; this.artPresented = false;
+    this.environmentPresented = false; this.artPresented = false; this.pbrPresented = false;
     const eyeX = observer ? observer.position.x : player.position.x;
     const eyeY = observer ? observer.position.y : player.position.y + (player.input.crouch ? 1.02 : 1.62);
     const eyeZ = observer ? observer.position.z : player.position.z;
@@ -426,6 +620,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
       for (let c = 0; c < children.length; c++) {
         const part = children[c]!;
         const source = part.userData.part;
+        if (!source) continue;
         writeWeaponPartPosition(source, pose, scratchPartPos);
         part.position.set(scratchPartPos[0], scratchPartPos[1], scratchPartPos[2]);
         if (source.arm) {
@@ -458,7 +653,18 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     }
     const muzzle = weaponMuzzle(player.weapon);
     this.flash.position.set(muzzle[0], muzzle[1], muzzle[2]);
-    this.flash.visible = pose.flash > 0; this.flash.scale.setScalar(.55 + pose.flash * .65);
+    const flashActive = this.weapon.visible && pose.flash > 0;
+    this.flash.visible = flashActive; this.flash.scale.setScalar(.65 + pose.flash * .85);
+    this.muzzleLight.position.set(muzzle[0] + 0.08, muzzle[1] + 0.11, muzzle[2] + 0.16);
+    this.muzzleLight.target.position.set(muzzle[0] - 0.04, muzzle[1] - 0.12, muzzle[2] - 2.8);
+    this.muzzleLight.intensity = flashActive ? pose.flash * 34.0 : 0;
+    scratchColor.setHex(flashActive ? 0xff9233 : 0x000000);
+    const bounceInt = flashActive ? pose.flash * 0.34 : 0;
+    for (let m = 0; m < this.weaponFlashMats.length; m++) {
+      const wMat = this.weaponFlashMats[m]!;
+      wMat.emissive.copy(scratchColor);
+      wMat.emissiveIntensity = bounceInt;
+    }
     this.ballistics.updateMuzzle(muzzle, pose.flash, state.shots.length);
     this.ballistics.update(state, player, yaw, pitch, effects, !!observer);
 
@@ -466,33 +672,68 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     for (let a = 0; a < actors.length; a++) {
       const actor = actors[a]!;
       if (!observer && actor.id === player.id) continue;
+      const friendly = actor.team === player.team;
       let model = this.actors.get(actor.id);
       if (!model) {
-        const geometry = new THREE.BufferGeometry();
-        const vertFloats = targetTriangles.length * 9;
-        geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(vertFloats), 3));
-        geometry.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(vertFloats), 3));
-        const colors = new Float32Array(vertFloats);
-        let colorOffset = 0;
-        const friendly = actor.team === player.team;
-        for (let f = 0; f < targetTriangles.length; f++) {
-          const face = targetTriangles[f]!;
-          scratchColor.setHex(targetColor(face.color, friendly, face.region));
-          for (let i = 0; i < 3; i++) {
-            colors[colorOffset++] = scratchColor.r;
-            colors[colorOffset++] = scratchColor.g;
-            colors[colorOffset++] = scratchColor.b;
-          }
+        if (!this.operatorMat) {
+          const mat = new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            roughness: 1.0,
+            metalness: 1.0,
+            emissive: 0x0e1419,
+            emissiveIntensity: 0.04,
+          });
+          mat.userData.standardDepthSafe = true;
+          mat.onBeforeCompile = shader => {
+            shader.vertexShader = 'attribute vec3 aOperatorPbr;\nattribute vec3 aOperatorBodyPos;\nvarying vec3 vOperatorPbr;\nvarying vec3 vOperatorBodyPos;\n' + shader.vertexShader;
+            shader.vertexShader = shader.vertexShader.replace(
+              '#include <begin_vertex>',
+              '#include <begin_vertex>\n  vOperatorPbr = aOperatorPbr;\n  vOperatorBodyPos = aOperatorBodyPos;\n  vOperatorPbr.z *= mix(0.74, 1.0, clamp(aOperatorBodyPos.y / 1.15, 0.0, 1.0));',
+            );
+            shader.fragmentShader = [
+              'varying vec3 vOperatorPbr;',
+              'varying vec3 vOperatorBodyPos;',
+              shader.fragmentShader,
+            ].join('\n');
+            shader.fragmentShader = shader.fragmentShader.replace(
+              '#include <color_fragment>',
+              `#include <color_fragment>
+  // 3D Cordura 1000D ripstop micro-weave + MOLLE tactical webbing relief
+  float opWeave = sin(vOperatorBodyPos.x * 220.0) * sin(vOperatorBodyPos.y * 220.0 + vOperatorBodyPos.z * 220.0);
+  float inCarrier = smoothstep(1.03, 1.06, vOperatorBodyPos.y) * (1.0 - smoothstep(1.38, 1.42, vOperatorBodyPos.y));
+  float molleRow = sin(vOperatorBodyPos.y * 170.0);
+  float gearRelief = inCarrier * (smoothstep(0.35, 0.95, molleRow) * 0.12);
+  diffuseColor.rgb *= vOperatorPbr.z * (1.0 + opWeave * 0.032 + gearRelief);`,
+            );
+            shader.fragmentShader = shader.fragmentShader.replace(
+              '#include <roughnessmap_fragment>',
+              '#include <roughnessmap_fragment>\n  roughnessFactor = clamp(roughnessFactor * vOperatorPbr.x + opWeave * 0.025, 0.06, 0.98);',
+            );
+            shader.fragmentShader = shader.fragmentShader.replace(
+              '#include <metalnessmap_fragment>',
+              '#include <metalnessmap_fragment>\n  metalnessFactor *= vOperatorPbr.y;',
+            );
+          };
+          mat.customProgramCacheKey = () => 'tactical-operator-pbr-v4';
+          this.operatorMat = mat;
+          this.materials.add(mat);
         }
-        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-        const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .85, metalness: .08 });
-        model = new THREE.Mesh(geometry, mat);
-        model.frustumCulled = false;
+        const sharedGeo = friendly
+          ? (this.operatorGeoFriendly ?? (this.operatorGeoFriendly = buildTacticalOperatorGeometry(true), this.geometries.add(this.operatorGeoFriendly), this.operatorGeoFriendly))
+          : (this.operatorGeoEnemy ?? (this.operatorGeoEnemy = buildTacticalOperatorGeometry(false), this.geometries.add(this.operatorGeoEnemy), this.operatorGeoEnemy));
+        model = new THREE.Mesh(sharedGeo, this.operatorMat);
         model.castShadow = true;
         model.receiveShadow = true;
+        model.rotation.order = 'YXZ';
+        model.userData.friendly = friendly;
         model.userData.poseCache = { x: NaN, y: NaN, z: NaN, yaw: NaN, crouch: false, angle: NaN } satisfies ActorPoseCache;
-        this.geometries.add(geometry); this.materials.add(mat); this.scene.add(model); this.actors.set(actor.id, model);
+        this.scene.add(model); this.actors.set(actor.id, model);
         this.rolesDirty = true;
+      } else if (model.userData.friendly !== friendly) {
+        model.geometry = friendly
+          ? (this.operatorGeoFriendly ?? (this.operatorGeoFriendly = buildTacticalOperatorGeometry(true), this.geometries.add(this.operatorGeoFriendly), this.operatorGeoFriendly))
+          : (this.operatorGeoEnemy ?? (this.operatorGeoEnemy = buildTacticalOperatorGeometry(false), this.geometries.add(this.operatorGeoEnemy), this.operatorGeoEnemy));
+        model.userData.friendly = friendly;
       }
       this.feedback.actorInto(actor, scratchReaction);
       model.visible = scratchReaction.visible;
@@ -513,11 +754,9 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
         poseCache.yaw = actor.yaw;
         poseCache.crouch = actor.input.crouch;
         poseCache.angle = angle;
-        const posAttr = model.geometry.getAttribute('position') as THREE.BufferAttribute;
-        const normAttr = model.geometry.getAttribute('normal') as THREE.BufferAttribute;
-        writeTargetGeometry(posAttr.array as Float32Array, normAttr.array as Float32Array, actor, angle);
-        posAttr.needsUpdate = true;
-        normAttr.needsUpdate = true;
+        model.position.set(actor.position.x, actor.position.y, -actor.position.z);
+        model.scale.set(1, actor.input.crouch ? 0.65 : 1, 1);
+        model.rotation.set(angle, -actor.yaw, 0, 'YXZ');
       }
     }
 
@@ -570,11 +809,11 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
       const cTint = coreUniforms['uTint']!.value as THREE.Vector3;
       const cShade = coreUniforms['uShade']!.value as THREE.Vector3;
       if (s.ally) {
-        tint.set(0.80, 0.88, 0.89);
-        shade.set(0.45, 0.57, 0.61);
+        tint.set(0.89, 0.92, 0.91);
+        shade.set(0.36, 0.45, 0.50);
       } else {
-        tint.set(0.86, 0.82, 0.77);
-        shade.set(0.52, 0.48, 0.45);
+        tint.set(0.91, 0.87, 0.81);
+        shade.set(0.44, 0.40, 0.37);
       }
       cTint.copy(tint);
       cShade.copy(shade);
@@ -655,14 +894,15 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
       this.renderer.render(this.scene, this.camera);
     }
     this.environmentPresented = this.environment; this.artPresented = this.art?.info.state === 'ready';
+    this.pbrPresented = (!this.pbrPack || this.pbrPack.settled) && (!this.sky || this.sky.settled);
   }
   reset() {
-    this.artPresented = false; this.environmentPresented = false; this.feedback.reset(); this.ballistics.reset();
+    this.artPresented = false; this.environmentPresented = false; this.pbrPresented = false; this.muzzleLight.intensity = 0; this.feedback.reset(); this.ballistics.reset();
     for (let i = 0; i < this.impacts.length; i++) this.impacts[i]!.visible = false;
     for (let i = 0; i < this.smokes.length; i++) this.smokes[i]!.group.visible = false;
     for (let i = 0; i < this.recons.length; i++) this.recons[i]!.group.visible = false;
     for (let i = 0; i < this.revealMarkers.length; i++) this.revealMarkers[i]!.visible = false;
     if (this.smokeVeil) this.smokeVeil.visible = false;
   }
-  dispose() { this.artPresented=false; this.art?.dispose(); this.aiMaterials?.dispose(); this.sky?.dispose(); this.post?.dispose(); if(this.lighting)this.scene.traverse(o=>{if(o instanceof THREE.DirectionalLight)o.shadow.dispose();}); this.environmentPresented=false;for (const g of this.geometries) g.dispose(); for (const m of this.materials) m.dispose(); for(const t of this.textures)t.dispose(); for(const t of this.dressingTextures)t.dispose(); this.renderer?.dispose(); }
+  dispose() { this.artPresented=false; this.art?.dispose(); this.aiMaterials?.dispose(); this.pbrPack?.dispose(); this.sky?.dispose(); this.post?.dispose(); if(this.lighting)this.scene.traverse(o=>{if(o instanceof THREE.DirectionalLight)o.shadow.dispose();}); this.environmentPresented=false;for (const g of this.geometries) g.dispose(); for (const m of this.materials) m.dispose(); for(const t of this.textures)t.dispose(); for(const t of this.dressingTextures)t.dispose(); this.renderer?.dispose(); }
 }

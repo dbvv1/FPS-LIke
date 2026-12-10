@@ -33,18 +33,18 @@ export type WeaponPoseState = {
 // Existing original pistol is unchanged; the rifle is a separately sourced
 // editable master with original hands, sharing these pose and mesh contracts.
 function makePistolParts(): WeaponPart[] {
-  const steel=0x344a52, glove=0x947851, cuff=0x314c55;
+  const steel=0x2a3138, glove=0x262b30, cuff=0x2f373c;
   const kit: WeaponPart[] = [
-    { position:[0,0,-.24],size:[.105,.09,.27],color:steel,bevel:.018 },
-    { position:[0,.055,-.27],size:[.085,.035,.25],color:0x83969a,bevel:.008 },
-    { position:[0,.025,-.44],size:[.04,.04,.09],color:0x14252c,bevel:.012 },
-    { position:[0,.092,-.35],size:[.022,.03,.02],color:0x102128 },
-    { position:[-.025,.078,-.15],size:[.012,.022,.02],color:0x13252c },
-    { position:[.025,.078,-.15],size:[.012,.022,.02],color:0x13252c },
-    { position:[-.054,.005,-.27],size:[.006,.014,.12],color:0x6bb5aa },
-    { position:[.055,.015,-.19],size:[.012,.025,.07],color:0x101c23,role:'bolt' },
-    { position:[0,-.115,-.11],size:[.07,.15,.08],color:0x1b3038,bevel:.012,tilt:.22 },
-    { position:[0,-.13,-.12],size:[.064,.13,.09],color:0x1a2d36,bevel:.008,role:'magazine' },
+    { id:'pistol-frame', position:[0,0,-.24],size:[.105,.09,.27],color:steel,bevel:.018 },
+    { id:'pistol-slide', position:[0,.055,-.27],size:[.085,.035,.25],color:0x606972,bevel:.008 },
+    { id:'pistol-barrel', position:[0,.025,-.44],size:[.04,.04,.09],color:0x1b2127,bevel:.012 },
+    { id:'pistol-front-dot', position:[0,.092,-.35],size:[.022,.03,.02],color:0xff5a32 },
+    { id:'pistol-rear-l', position:[-.025,.078,-.15],size:[.012,.022,.02],color:0x161c22 },
+    { id:'pistol-rear-r', position:[.025,.078,-.15],size:[.012,.022,.02],color:0x161c22 },
+    { id:'pistol-rail-mod', position:[-.054,.005,-.27],size:[.006,.014,.12],color:0x6f5f4b },
+    { id:'pistol-bolt', position:[.055,.015,-.19],size:[.012,.025,.07],color:0x8c969f,role:'bolt' },
+    { id:'pistol-grip', position:[0,-.115,-.11],size:[.07,.15,.08],color:0x1c2126,bevel:.012,tilt:.22 },
+    { id:'pistol-mag', position:[0,-.13,-.12],size:[.064,.13,.09],color:0x20262c,bevel:.008,role:'magazine' },
     { position:[.037,-.105,-.095],size:[.085,.085,.075],color:glove,bevel:.022,tilt:.20 },
     { position:[.072,-.16,.015],size:[.095,.10,.28],color:cuff,bevel:.028,tilt:-.25 },
     { position:[.072,-.04,-.17],size:[.025,.026,.105],color:glove,bevel:.009 },
@@ -257,8 +257,9 @@ export function weaponPose(state: GameState, actor: Actor): WeaponPoseState {
 }
 
 const scratchArmVerts = new Float32Array(72 * 3);
+const scratchArmNormals = new Float32Array(72 * 3);
 
-/** Updates an arm sleeve BufferGeometry's positions, flat normals, and bounding sphere with zero heap allocations. */
+/** Updates an arm sleeve BufferGeometry's positions, smooth vertex normals, and bounding sphere with zero heap allocations. */
 export function updateWeaponArmBuffers(
   part: Readonly<WeaponPart>,
   pose: WeaponPoseState,
@@ -281,6 +282,7 @@ export function updateWeaponArmBuffers(
     if (vx < minX) minX = vx; if (vx > maxX) maxX = vx;
     if (vy < minY) minY = vy; if (vy > maxY) maxY = vy;
     if (vz < minZ) minZ = vz; if (vz > maxZ) maxZ = vz;
+    scratchArmNormals[i] = 0; scratchArmNormals[i + 1] = 0; scratchArmNormals[i + 2] = 0;
   }
 
   const triCount = triIndices.length / 3;
@@ -301,17 +303,34 @@ export function updateWeaponArmBuffers(
 
     const cbx = cx - bx, cby = cy - by, cbz = cz - bz;
     const abx = ax - bx, aby = ay - by, abz = az - bz;
-    let nx = cby * abz - cbz * aby;
-    let ny = cbz * abx - cbx * abz;
-    let nz = cbx * aby - cby * abx;
-    const len = Math.hypot(nx, ny, nz);
+    const nx = cby * abz - cbz * aby;
+    const ny = cbz * abx - cbx * abz;
+    const nz = cbx * aby - cby * abx;
+    scratchArmNormals[i0]! += nx; scratchArmNormals[i0 + 1]! += ny; scratchArmNormals[i0 + 2]! += nz;
+    scratchArmNormals[i1]! += nx; scratchArmNormals[i1 + 1]! += ny; scratchArmNormals[i1 + 2]! += nz;
+    scratchArmNormals[i2]! += nx; scratchArmNormals[i2 + 1]! += ny; scratchArmNormals[i2 + 2]! += nz;
+  }
+
+  for (let i = 0; i < 72 * 3; i += 3) {
+    const sx = scratchArmNormals[i]!, sy = scratchArmNormals[i + 1]!, sz = scratchArmNormals[i + 2]!;
+    const len = Math.hypot(sx, sy, sz);
     if (len > 1e-12) {
       const inv = 1 / len;
-      nx *= inv; ny *= inv; nz *= inv;
+      scratchArmNormals[i] = sx * inv;
+      scratchArmNormals[i + 1] = sy * inv;
+      scratchArmNormals[i + 2] = sz * inv;
     }
-    normals[out] = nx; normals[out + 1] = ny; normals[out + 2] = nz;
-    normals[out + 3] = nx; normals[out + 4] = ny; normals[out + 5] = nz;
-    normals[out + 6] = nx; normals[out + 7] = ny; normals[out + 8] = nz;
+  }
+
+  for (let t = 0; t < triCount; t++) {
+    const ti = t * 3;
+    const out = t * 9;
+    for (let k = 0; k < 3; k++) {
+      const vi = triIndices[ti + k]! * 3;
+      normals[out + k * 3] = scratchArmNormals[vi]!;
+      normals[out + k * 3 + 1] = scratchArmNormals[vi + 1]!;
+      normals[out + k * 3 + 2] = scratchArmNormals[vi + 2]!;
+    }
   }
 
   if (sphereOut) {

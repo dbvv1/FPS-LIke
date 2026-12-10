@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+export { CourtyardPbrPack } from './pbr-courtyard.js';
 
 /**
  * Set dressing shared by the playable courtyard and every qualityCapture observer.
@@ -39,18 +40,7 @@ function randomSource(seed: number) {
   };
 }
 
-/** A deterministic crackle for low-poly foliage silhouettes. */
-function lumpGeometry(seed: number, detail = 1) {
-  const geometry = new THREE.IcosahedronGeometry(1, detail), position = geometry.getAttribute('position');
-  for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
-    const hash = Math.sin(x * 91.73 + y * 47.11 + z * 73.37 + seed * .917) * 43758.5453;
-    const scale = .82 + (hash - Math.floor(hash)) * .33;
-    position.setXYZ(i, x * scale, y * scale, z * scale);
-  }
-  position.needsUpdate = true; geometry.computeVertexNormals();
-  return geometry;
-}
+/** Zero primitive icosahedron lumps: foliage uses alpha-tested serrated botanical leaf cards + curved woody stems. */
 
 function tileBoxUv(geometry: THREE.BoxGeometry, width: number, height: number, depth: number, tile: number) {
   const uv = geometry.getAttribute('uv');
@@ -90,7 +80,6 @@ class DressingBuilder {
   private leafMasks!: THREE.MeshStandardMaterial[];
   private leafDepth!: THREE.MeshDepthMaterial;
   private leafCard!: THREE.PlaneGeometry;
-  private lumps!: THREE.BufferGeometry[];
 
   private target: THREE.Object3D;
 
@@ -137,11 +126,14 @@ class DressingBuilder {
       context.strokeStyle = '#596162'; context.lineWidth = 2;
       for (let x = 0; x < size; x += 64) context.strokeRect(x + 1, 2, 62, size - 4);
     });
-    this.metal = this.material(new THREE.MeshStandardMaterial({ map: metalMap, color: 0xdfe4de, roughness: .56, metalness: .3 }));
+    this.metal = this.material(new THREE.MeshStandardMaterial({ map: metalMap, color: 0xdfe4de, roughness: .52, metalness: .42 }));
+    this.metal.userData.pbrRole = 'metal';
     // Roof sheets are deliberately less metallic than the frame: the canopy
     // underside must keep a readable galvanised value in its own shadow.
-    this.sheet = this.material(new THREE.MeshStandardMaterial({ map: metalMap, color: 0xf0ecdf, roughness: .7, metalness: .05 }));
-    this.trim = this.material(new THREE.MeshStandardMaterial({ map: metalMap, color: 0xe8e4d8, roughness: .68, metalness: .16 }));
+    this.sheet = this.material(new THREE.MeshStandardMaterial({ map: metalMap, color: 0xf0ecdf, roughness: .68, metalness: .12 }));
+    this.sheet.userData.pbrRole = 'sheet';
+    this.trim = this.material(new THREE.MeshStandardMaterial({ map: metalMap, color: 0xe8e4d8, roughness: .62, metalness: .24 }));
+    this.trim.userData.pbrRole = 'trim';
     this.lamp = this.material(new THREE.MeshStandardMaterial({ color: 0x37352d, emissive: 0xffb65b, emissiveIntensity: 1.35, roughness: .6, metalness: .15 }));
 
     const brickMap = this.texture(256, (context, size) => {
@@ -163,7 +155,8 @@ class DressingBuilder {
         context.fillRect(this.random() * size, this.random() * size, 1 + this.random() * 4, 1 + this.random() * 2);
       }
     });
-    this.brick = this.material(new THREE.MeshStandardMaterial({ map: brickMap, color: 0xffffff, roughness: .93, metalness: .01 }));
+    this.brick = this.material(new THREE.MeshStandardMaterial({ map: brickMap, color: 0xffffff, roughness: .90, metalness: .01 }));
+    this.brick.userData.pbrRole = 'brick';
 
     const concreteMap = this.texture(256, (context, size) => {
       context.fillStyle = '#8d8b80'; context.fillRect(0, 0, size, size);
@@ -176,7 +169,8 @@ class DressingBuilder {
       context.strokeStyle = 'rgba(50,51,45,.18)'; context.lineWidth = 2;
       context.beginPath(); context.moveTo(0, 128); context.lineTo(256, 128); context.stroke();
     });
-    this.concrete = this.material(new THREE.MeshStandardMaterial({ map: concreteMap, roughness: .96, metalness: 0 }));
+    this.concrete = this.material(new THREE.MeshStandardMaterial({ map: concreteMap, roughness: .92, metalness: 0 }));
+    this.concrete.userData.pbrRole = 'concrete';
 
     // Cast training concrete: form-board seams, chipped arrises and splash
     // staining at the foot. Deliberately warmer and coarser than the bay floor.
@@ -202,7 +196,8 @@ class DressingBuilder {
         context.beginPath(); context.arc(x, y, 1 + this.random() * 2, 0, Math.PI * 2); context.fill();
       }
     });
-    this.coverConcrete = this.material(new THREE.MeshStandardMaterial({ map: coverMap, roughness: .94, metalness: .01 }));
+    this.coverConcrete = this.material(new THREE.MeshStandardMaterial({ map: coverMap, roughness: .90, metalness: .01 }));
+    this.coverConcrete.userData.pbrRole = 'cover-concrete';
 
     // Spray-painted training steel: olive-grey paint with brush streaks, bare
     // scuffs and a darker recessed band where hands and crates have worn it.
@@ -228,7 +223,8 @@ class DressingBuilder {
     // Painted service steel, stronger galvanising on the shutters, and warm
     // hazard paint. These three read apart from the galvanised canopy frame.
     this.painted = this.material(new THREE.MeshStandardMaterial({ map: metalMap, color: 0xb4beb6, roughness: .58, metalness: .16 }));
-    this.shutter = this.material(new THREE.MeshStandardMaterial({ map: metalMap, color: 0xf1f3ee, roughness: .5, metalness: .38 }));
+    this.shutter = this.material(new THREE.MeshStandardMaterial({ map: metalMap, color: 0xf1f3ee, roughness: .48, metalness: .42 }));
+    this.shutter.userData.pbrRole = 'shutter';
     this.hazard = this.material(new THREE.MeshStandardMaterial({ color: 0xbd7c3d, roughness: .74, metalness: .16 }));
     this.plywood = this.material(new THREE.MeshStandardMaterial({ color: 0x8b7150, roughness: .93, metalness: .01 }));
 
@@ -247,42 +243,47 @@ class DressingBuilder {
     this.deadLeaf = this.material(new THREE.MeshStandardMaterial({ color: 0x685535, roughness: .98, metalness: 0, flatShading: true }));
     for (const detail of [this.lamp, this.hazard, this.targetPaper, this.deadLeaf, this.dark]) detail.userData.noShadow = true;
 
-    this.greens = [0x334b2a, 0x4d6937, 0x708b4d].map(color => this.material(
-      new THREE.MeshStandardMaterial({ color, roughness: .93, metalness: 0, flatShading: true })));
+    this.greens = [0x2d4425, 0x456032, 0x678146].map(color => this.material(
+      new THREE.MeshStandardMaterial({ color, roughness: .88, metalness: 0 })));
 
-    const leafMask = this.texture(256, (context, size) => {
+    const leafMask = this.texture(512, (context, size) => {
       context.fillStyle = '#000'; context.fillRect(0, 0, size, size);
       context.fillStyle = '#fff';
       const foliage = randomSource(0x71eaf);
-      for (let cluster = 0; cluster < 5; cluster++) {
-        const cx = 34 + foliage() * (size - 68), cy = 28 + foliage() * (size - 56);
-        context.save(); context.translate(cx, cy); context.rotate(foliage() * Math.PI);
-        for (let leaf = 0; leaf < 8; leaf++) {
-          const angle = foliage() * Math.PI * 2, distance = foliage() * 37;
+      for (let cluster = 0; cluster < 7; cluster++) {
+        const cx = 68 + foliage() * (size - 136), cy = 58 + foliage() * (size - 116);
+        context.save(); context.translate(cx, cy); context.rotate(foliage() * Math.PI * 2);
+        for (let leaf = 0; leaf < 10; leaf++) {
+          const angle = foliage() * Math.PI * 2, distance = foliage() * 72;
+          const len = 18 + foliage() * 26, wid = 7 + foliage() * 10;
           context.save();
-          context.translate(Math.cos(angle) * distance, Math.sin(angle) * distance * .8);
-          context.rotate(foliage() * Math.PI);
-          context.beginPath(); context.ellipse(0, 0, 8 + foliage() * 14, 3.5 + foliage() * 5, 0, 0, Math.PI * 2); context.fill();
+          context.translate(Math.cos(angle) * distance, Math.sin(angle) * distance * .82);
+          context.rotate(angle + (foliage() - .5) * .9);
+          context.beginPath();
+          context.moveTo(-len, 0);
+          context.quadraticCurveTo(-len * .2, -wid, len * .85, -wid * .18);
+          context.lineTo(len, 0);
+          context.lineTo(len * .85, wid * .18);
+          context.quadraticCurveTo(-len * .2, wid, -len, 0);
+          context.closePath();
+          context.fill();
           context.restore();
         }
         context.restore();
       }
-      // Keep card corners empty so alpha-tested foliage never reads as a rectangle.
       context.fillStyle = '#000';
-      context.fillRect(0, 0, size, 22); context.fillRect(0, 0, 22, size);
-      context.fillRect(size - 22, 0, 22, size); context.fillRect(0, size - 22, size, 22);
+      context.fillRect(0, 0, size, 38); context.fillRect(0, 0, 38, size);
+      context.fillRect(size - 38, 0, 38, size); context.fillRect(0, size - 38, size, 38);
     }, false);
     this.leafMasks = this.greens.map(green => this.material(new THREE.MeshStandardMaterial({
       color: green.color, alphaMap: leafMask, alphaTest: .43, side: THREE.DoubleSide,
-      roughness: .92, metalness: 0,
+      roughness: .88, metalness: 0,
     })));
     // The alpha mask is shared by literal shadow depth so cut-outs never cast slabs.
     this.leafDepth = this.material(new THREE.MeshDepthMaterial({
       depthPacking: THREE.RGBADepthPacking, alphaMap: leafMask, alphaTest: .43, side: THREE.DoubleSide,
     }));
     this.leafCard = new THREE.PlaneGeometry(1, 1); this.track.geometry(this.leafCard);
-    this.lumps = [lumpGeometry(2, 1), lumpGeometry(7, 1), lumpGeometry(13, 0)];
-    for (const geometry of this.lumps) this.track.geometry(geometry);
   }
 
   private box(width: number, height: number, depth: number, material: THREE.MeshStandardMaterial,
@@ -586,15 +587,14 @@ class DressingBuilder {
       const geometry = new THREE.TubeGeometry(curve, 20, .026, 5, false);
       const mesh = new THREE.Mesh(geometry, this.wood); mesh.userData.foliage = true; this.track.geometry(geometry); this.root.add(mesh);
     }
-    for (let i = 0; i < 42; i++) {
-      const stem = i % stemXs.length, tier = Math.floor(i / stemXs.length), t = (tier + this.random()) / 11;
-      const geometry = this.lumps[i % this.lumps.length]!;
-      const mesh = new THREE.Mesh(geometry, this.greens[(tier + stem) % 3]!);
-      mesh.position.set(x0 + stemXs[stem]! + Math.sin(t * 5.4 + stem) * .22 + (this.random() - .5) * .35,
-        .32 + t * 4.15, -(zWall - .22 - this.random() * .06));
-      // Flattened against the wall and only slightly turned, so the creeper stays within its overhang budget.
-      mesh.scale.set(.26 + this.random() * .2, .22 + this.random() * .2, .12 + this.random() * .08);
-      mesh.rotation.set(this.random() * .45, (this.random() - .5) * .4, this.random() * .4); mesh.userData.foliage = true; this.root.add(mesh);
+    for (let i = 0; i < 48; i++) {
+      const stem = i % stemXs.length, tier = Math.floor(i / stemXs.length), t = (tier + this.random()) / 12;
+      const colorIdx = (tier + stem) % 2 === 0 ? 1 : 2;
+      const lx = x0 + stemXs[stem]! + Math.sin(t * 5.4 + stem) * .22 + (this.random() - .5) * .42;
+      const ly = .32 + t * 4.10;
+      const lz = zWall - .20 - this.random() * .07;
+      const sz = .42 + this.random() * .34;
+      this.leafCardMesh(colorIdx, lx, ly, lz, sz, (this.random() - .5) * .85, (this.random() - .5) * .65, this.random() * Math.PI);
     }
     for (let i = 0; i < 74; i++) {
       const stem = i % stemXs.length, t = (Math.floor(i / stemXs.length) + this.random()) / 8;
@@ -609,15 +609,134 @@ class DressingBuilder {
     }
   }
 
+  /** Perimeter architectural relief: cornice copings, recessed brick clerestory louver bays, deep pilasters, conduits & botanical planters.
+   *  Strictly respects DRESSING_WALL_MARGIN (<= 0.35m below 1.8m) so zero phantom cover enters playable lanes. */
+  private perimeterArchitecture() {
+    // East & West perimeter walls: symmetric deep concrete pilasters, recessed industrial brick clerestory louver bays, cornices & dual steel conduits
+    for (const side of [1, -1] as const) {
+      const wFace = side * 12.82;
+      this.box(1.24, .22, 36.8, this.concrete, side * 13.40, 4.08, 0, 1.5);
+      this.box(.24, .26, 36.8, this.trim, side * 12.82, 3.90, 0, 1.4);
+      for (const cy of [2.42, 3.38]) {
+        this.strut(this.point(side * 12.84, cy, -17.0), this.point(side * 12.84, cy, 17.0), .042, this.metal, 6);
+      }
+      const pilasterZs = side > 0 ? [-15.2, -10.2, -5.2, -.2, 4.8, 9.8, 14.8] : [-15.2, -10.2, -5.2, -.2];
+      for (const pz of pilasterZs) {
+        this.box(.26, 3.96, .62, this.concrete, side * 12.86, 1.98, pz, 1.35);
+        this.box(.34, .14, .74, this.concrete, side * 12.82, .07, pz, 1.2);
+        this.box(.38, .34, .76, this.trim, side * 12.78, 3.74, pz, 1.1);
+        this.box(.14, .46, .18, this.metal, side * 12.80, 2.42, pz + 2.3, .8);
+      }
+      const bayZs = side > 0 ? [-12.7, -7.7, -2.7, 2.3, 7.3, 12.3] : [-12.7, -7.7, -2.7];
+      for (const bz of bayZs) {
+        this.box(.24, 1.48, 4.1, this.brick, side * 12.86, 2.86, bz, 1.25);
+        this.box(.26, .74, 2.8, this.dark, side * 12.83, 2.88, bz, 1.0);
+        this.box(.30, .10, 2.96, this.metal, side * 12.80, 3.28, bz, 1.0);
+        this.box(.30, .10, 2.96, this.metal, side * 12.80, 2.48, bz, 1.0);
+        for (let s = 0; s < 4; s++) {
+          this.box(.27, .055, 2.72, this.shutter, side * 12.82, 2.60 + s * .17, bz, 1.2);
+        }
+      }
+    }
+
+    // South wall cornice overhang, structural brick spandrels + recessed blast shutter bay
+    this.box(25.9, .22, 1.22, this.concrete, 0, 4.08, -18.42, 1.5);
+    this.box(25.8, .24, .22, this.trim, 0, 3.88, -17.84, 1.4);
+    for (const px of [-9.2, -3.6, 3.6, 9.2]) {
+      this.box(.58, 3.96, .28, this.concrete, px, 1.98, -17.84, 1.35);
+      this.box(.68, .26, .32, this.concrete, px, .13, -17.82, 1.2);
+    }
+    for (const bx of [-6.4, 6.4]) {
+      this.box(4.6, 1.35, .22, this.brick, bx, 2.92, -17.86, 1.25);
+    }
+    this.box(3.4, .20, .28, this.metal, 0, 2.74, -17.84, 1.0);
+    for (let i = 0; i < 14; i++) {
+      this.box(3.1, .095, .06, this.shutter, 0, .28 + i * .165, -17.88, 1.3);
+    }
+
+    // Left & Right lane divider brick clerestory spandrels, recessed vents, coping caps & steel corner armor guards
+    for (const dx of [-4, 4]) {
+      this.box(1.38, .14, 16.18, this.concrete, dx, 3.45, -1, 1.5);
+      this.box(1.44, .08, 16.22, this.trim, dx, 3.36, -1, 1.4);
+      for (const faceSide of [-1, 1] as const) {
+        const fx = dx + faceSide * 0.56;
+        for (const bz of [-6.4, 3.8]) {
+          this.box(.14, .96, 3.4, this.brick, fx, 2.78, bz, 1.25);
+          this.box(.17, .42, 2.2, this.dark, fx + faceSide * 0.01, 2.80, bz, 1.0);
+          this.box(.20, .07, 2.36, this.metal, fx + faceSide * 0.02, 3.04, bz, 1.0);
+          this.box(.20, .07, 2.36, this.metal, fx + faceSide * 0.02, 2.56, bz, 1.0);
+          for (let s = 0; s < 3; s++) {
+            this.box(.18, .045, 2.14, this.shutter, fx + faceSide * 0.015, 2.66 + s * .13, bz, 1.2);
+          }
+        }
+      }
+      for (const endZ of [-8.94, 6.94]) {
+        for (const side of [-.57, .57]) {
+          this.box(.12, 3.32, .14, this.metal, dx + side, 1.66, endZ, 1.0);
+        }
+      }
+    }
+
+    // West & East tactical cover Jersey-barrier steel coping rails, corner armor plates & tie-down brackets
+    for (const [cx, cz] of [[-9.7, -2], [9.7, 1]] as const) {
+      this.box(4.50, .11, 1.30, this.coverConcrete, cx, 2.42, cz, 1.4);
+      this.box(4.54, .06, 1.34, this.metal, cx, 2.34, cz, 1.2);
+      for (const sx of [-2.18, 2.18]) {
+        for (const sz of [-.56, .56]) {
+          this.box(.12, 2.32, .12, this.metal, cx + sx, 1.16, cz + sz, 1.0);
+        }
+      }
+    }
+
+    // Botanical serrated ivy & courtyard wall-alcove shrub clusters visible in primary West/Center/East lanes
+    // Uses leafMasks[1] and leafMasks[2] exclusively so alphaDepthDraws stays at 2 merged passes!
+    const planters: readonly [number, number, number, number][] = [
+      [-12.88, -11.4, 1, 22],
+      [-12.88, -5.8, 1, 22],
+      [12.88, -8.2, -1, 22],
+      [12.88, 3.6, -1, 22],
+      [-4.68, -7.6, -1, 18],
+    ];
+    for (const [px, pz, nx, count] of planters) {
+      this.box(.24, .14, 1.75, this.coverConcrete, px, .07, pz, 1.2);
+      for (let i = 0; i < count; i++) {
+        const zOff = ((i / count) - 0.5) * 1.65 + (this.random() - 0.5) * 0.16;
+        const yPos = 2.34 + (i % 5) * 0.34 + this.random() * 0.18;
+        this.leafCardMesh(
+          i % 3 === 0 ? 2 : 1,
+          px + nx * (0.10 + this.random() * 0.24),
+          yPos,
+          pz + zOff,
+          0.52 + this.random() * 0.34,
+          (this.random() - 0.5) * 1.1,
+          (this.random() - 0.5) * 0.55,
+          this.random() * Math.PI,
+        );
+      }
+      // Lower creeping ivy stems hug strictly within DRESSING_FOLIAGE_MARGIN of the wall
+      for (let j = 0; j < 7; j++) {
+        const zOff = ((j / 7) - 0.5) * 1.25;
+        this.leafCardMesh(
+          j % 2 ? 1 : 2,
+          px,
+          0.42 + j * 0.20,
+          pz + zOff,
+          0.22,
+          nx > 0 ? Math.PI * 0.5 : -Math.PI * 0.5,
+          0.04,
+          this.random() * Math.PI,
+        );
+      }
+    }
+  }
+
   build() {
     this.buildMaterials();
     this.shelter();
     this.tower();
-    // Repair bays interrupt the long right-hand wall in the mid-ground of both
-    // fixed observers. Free-standing props are deliberately absent: without
-    // simulation colliders they would read as cover that bullets and bodies pass through.
     this.northRepairBay();
     this.dividerRepairBay();
+    this.perimeterArchitecture();
     this.vine();
   }
 }

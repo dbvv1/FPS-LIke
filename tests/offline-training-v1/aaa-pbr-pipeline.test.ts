@@ -1,0 +1,217 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import * as THREE from 'three';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { MAP } from '../../src/candidates/offline-training-v1/content/map.js';
+import { attachPbrWallDetail, bindSurface } from '../../src/candidates/offline-training-v1/render/ai-surface.js';
+import { buildCourtyardDressing, CourtyardPbrPack } from '../../src/candidates/offline-training-v1/render/courtyard-dressing.js';
+import { makeKitWall } from '../../src/candidates/offline-training-v1/render/environment-kit.js';
+import { buildTacticalOperatorGeometry } from '../../src/candidates/offline-training-v1/render/target.js';
+import { weaponParts } from '../../src/candidates/offline-training-v1/render/weapon.js';
+import { BallisticVfx, MAX_SHELLS } from '../../src/candidates/offline-training-v1/render/ballistics.js';
+
+const manifestURL = new URL('../../assets/environment/pbr-courtyard-v2/manifest.json', import.meta.url);
+const skyHdrURL = new URL('../../assets/environment/pbr-courtyard-v2/sky_equirect.hdr', import.meta.url);
+
+test('Nano Banana PBR manifest obeys a1dbv Wave AAA-1 packed ORM bounds and seam closure', async () => {
+  const raw = JSON.parse(await readFile(manifestURL, 'utf8')) as {
+    pipeline: string;
+    targetLookPhotometricBenchmark: { p5: number; p50: number; p95: number; rms: number };
+    materials: Record<string, {
+      sourceMaster: string;
+      audit: {
+        medianSrgbLuminance: number;
+        p5SrgbLuminance: number;
+        p95SrgbLuminance: number;
+        normalMeanZ: number;
+        meanAoU8: number;
+        meanRoughnessU8: number;
+        meanMetallicU8: number;
+        rawBoundarySeamRmseU8: number;
+        postBoundarySeamRmseU8: number;
+        issues: string[];
+      };
+      files: Record<string, { bytes: number; sha256: string }>;
+    }>;
+    skyEnvironment: {
+      hdr: {
+        size: [number, number];
+        aspectRatio: number;
+        peakLinearRadiance: number;
+        zenithUniqueColors: number;
+        nadirUniqueColors: number;
+        bytes: number;
+      };
+    };
+  };
+
+  assert.equal(raw.pipeline, 'tools/pbr-pipeline/build_pbr_family.py');
+  assert.ok(raw.targetLookPhotometricBenchmark.rms >= 46);
+  for (const key of ['concrete', 'ground', 'brick', 'metal'] as const) {
+    const mat = raw.materials[key];
+    assert.ok(mat, `missing material ${key}`);
+    assert.equal(mat.sourceMaster, `sources/${key}_nb_master.webp`);
+    const audit = mat.audit;
+    assert.ok(audit.p5SrgbLuminance >= 45 && audit.p95SrgbLuminance <= 215, `${key} delighted albedo must stay out of pure black/white clipping`);
+    assert.ok(audit.normalMeanZ >= 240, `${key} OpenGL normal map Z mean must stay > 240 (got ${audit.normalMeanZ})`);
+    assert.ok(audit.meanAoU8 >= 150, `${key} packed ORM R=AO mean must stay physically grounded`);
+    assert.ok(audit.meanRoughnessU8 >= 45 && audit.meanRoughnessU8 <= 245, `${key} packed ORM G=Roughness must stay non-clipped`);
+    if (key === 'metal') {
+      assert.ok(audit.meanMetallicU8 >= 180, 'gunmetal packed ORM B=Metallic must reflect true metallic surface');
+    } else {
+      assert.equal(audit.meanMetallicU8, 0, `${key} dielectric packed ORM B=Metallic must be 0`);
+    }
+    assert.ok(audit.postBoundarySeamRmseU8 < audit.rawBoundarySeamRmseU8, `${key} toroidal C1 seam closure must reduce boundary RMSE`);
+    assert.ok(audit.postBoundarySeamRmseU8 <= 1.0, `${key} boundary seam RMSE must stay <= 1.0 u8 (got ${audit.postBoundarySeamRmseU8})`);
+    assert.deepEqual(audit.issues, []);
+    for (const ch of ['albedo', 'normal', 'orm']) {
+      assert.ok((mat.files[ch]?.bytes ?? 0) > 4000, `${key}.${ch} WebP must exist and be non-trivial`);
+    }
+  }
+
+  const hdr = raw.skyEnvironment.hdr;
+  assert.deepEqual(hdr.size, [1024, 512]);
+  assert.equal(hdr.aspectRatio, 2.0);
+  assert.ok(hdr.peakLinearRadiance >= 6.0, 'HDR sky must carry super-white solar linear radiance for PMREM speculars');
+  assert.equal(hdr.zenithUniqueColors, 1, 'zenith row must converge to 1 unique color');
+  assert.equal(hdr.nadirUniqueColors, 1, 'nadir row must converge to 1 unique color');
+});
+
+test('Three.js HDRLoader parses generated Radiance Adaptive RLE sky_equirect.hdr cleanly', async () => {
+  const bytes = await readFile(skyHdrURL);
+  const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const loader = new HDRLoader();
+  const parsed = loader.parse(arrayBuffer);
+  assert.equal(parsed.width, 1024);
+  assert.equal(parsed.height, 512);
+  assert.ok((parsed.data?.length ?? 0) >= 1024 * 512 * 3, 'parsed HDR buffer must populate full 1024x512 RGB/RGBA float texels');
+});
+
+test('courtyard wall shader replaces 124x124 stretched stickers with world-metre concrete bands & packed ORM', () => {
+  const wall = makeKitWall(MAP.walls[0]!);
+  const plasterTex = new THREE.DataTexture(new Uint8Array([160, 158, 152, 255]), 1, 1);
+  const normTex = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+  const ormTex = new THREE.DataTexture(new Uint8Array([240, 195, 0, 255]), 1, 1);
+  const binding = bindSurface(wall.mesh, plasterTex, 'atlas');
+  try {
+    attachPbrWallDetail(wall.material, { normalMap: normTex, ormMap: ormTex, normalScale: 0.96 });
+    const shader = {
+      uniforms: {} as Record<string, { value: unknown }>,
+      vertexShader: 'void main() {\n#include <uv_vertex>\n}',
+      fragmentShader: [
+        'void main() {',
+        '#include <map_fragment>',
+        '#include <roughnessmap_fragment>',
+        '#include <normal_fragment_maps>',
+        '#include <aomap_fragment>',
+        '}',
+      ].join('\n'),
+    };
+    wall.material.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, null as unknown as THREE.WebGLRenderer);
+    assert.equal(shader.uniforms.aiPlasterOrm?.value, ormTex);
+    assert.equal(shader.uniforms.aiPbrScale?.value, 0.96);
+    assert.match(shader.fragmentShader, /worldX = vAiSurfaceUv\.x \* 4\.0/);
+    assert.match(shader.fragmentShader, /texture2D\(aiPlasterOrm, vAiSurfaceUv\)\.g/);
+    assert.match(shader.fragmentShader, /texture2D\(aiPlasterOrm, vAiSurfaceUv\)\.r/);
+  } finally {
+    binding.restore();
+    wall.geometry.dispose();
+    wall.material.dispose();
+    wall.texture.dispose();
+    plasterTex.dispose();
+    normTex.dispose();
+    ormTex.dispose();
+  }
+});
+
+test('courtyard dressing purges primitive IcosahedronGeometry foliage and tags architectural pbrRoles', () => {
+  const scene = new THREE.Scene();
+  const geometries: THREE.BufferGeometry[] = [];
+  const materials: THREE.Material[] = [];
+  const textures: THREE.Texture[] = [];
+  const root = buildCourtyardDressing(scene, {
+    geometry: g => geometries.push(g),
+    material: m => materials.push(m),
+    texture: t => textures.push(t),
+  });
+  try {
+    const roles = new Set<string>();
+    root.traverse(obj => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      assert.notEqual(obj.geometry.type, 'IcosahedronGeometry', 'primitive icosahedron bush lumps are forbidden');
+      const mat = obj.material;
+      if (mat instanceof THREE.MeshStandardMaterial && typeof mat.userData.pbrRole === 'string') {
+        roles.add(mat.userData.pbrRole);
+      }
+    });
+    for (const expected of ['brick', 'concrete', 'cover-concrete', 'metal', 'trim', 'shutter']) {
+      assert.ok(roles.has(expected), `expected architectural pbrRole '${expected}' in courtyard dressing`);
+    }
+  } finally {
+    for (const g of geometries) g.dispose();
+    for (const m of materials) m.dispose();
+    for (const t of textures) t.dispose();
+  }
+});
+
+test('first-person RX-24 rifle and BallisticVfx expose holographic sight, tactical gloves, and pooled brass shells', () => {
+  const rifle = weaponParts('rifle');
+  const ids = new Set(rifle.map(p => p.id).filter(Boolean));
+  assert.ok(ids.has('rx24-holo-hood-top'), 'RX-24 must include holographic sight hood');
+  assert.ok(ids.has('rx24-holo-pillar-l') && ids.has('rx24-holo-pillar-r'), 'RX-24 must include holographic sight pillars');
+  assert.ok(ids.has('rx24-holo-reticle-dot'), 'RX-24 must include emissive holographic reticle dot');
+  assert.ok(ids.has('rx24-peq-body'), 'RX-24 must include rail laser module');
+  assert.ok(ids.has('rx24-bolt-carrier'), 'RX-24 must include reciprocating bolt carrier');
+  assert.ok(ids.has('trigger-knuckle-armor') && ids.has('support-knuckle-armor'), '1P hands must include armored tactical knuckle guards');
+
+  const scene = new THREE.Scene();
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const vfx = new BallisticVfx(scene, g => geos.push(g), m => mats.push(m));
+  try {
+    assert.equal(vfx.shells.instanceMatrix.count, MAX_SHELLS);
+    assert.equal(vfx.shells.visible, false);
+    assert.equal(vfx.shells.userData.lightingCue, true);
+    assert.equal(vfx.shells.userData.noShadow, true);
+  } finally {
+    for (const g of geos) g.dispose();
+    for (const m of mats) m.dispose();
+  }
+
+  const pack = new CourtyardPbrPack();
+  assert.equal(pack.info.state, 'idle');
+  pack.dispose();
+  assert.equal(pack.info.state, 'disposed');
+});
+
+test('3A tactical operator geometry replaces 120-tri voxel box with >2000-tri smooth anatomical PBR rig', () => {
+  const friendly = buildTacticalOperatorGeometry(true);
+  const enemy = buildTacticalOperatorGeometry(false);
+  try {
+    const pos = friendly.getAttribute('position');
+    const pbr = friendly.getAttribute('aOperatorPbr');
+    assert.ok(pos.count >= 6000, `expected >= 2000 triangles (6000 verts), got ${pos.count / 3} triangles`);
+    friendly.computeBoundingBox();
+    const bb = friendly.boundingBox!;
+    assert.ok(bb.min.y >= -0.02 && bb.min.y <= 0.05, 'operator boots must plant cleanly on floor y=0');
+    assert.ok(bb.max.y >= 1.68 && bb.max.y <= 1.80, 'operator helmet crown must match 1.74m human tactical scale');
+
+    let hasGlossyVisor = false;
+    let hasMetallicCarbine = false;
+    let hasMatteBdu = false;
+    for (let i = 0; i < pbr.count; i++) {
+      const rough = pbr.getX(i), metal = pbr.getY(i);
+      if (rough <= 0.12 && metal >= 0.65) hasGlossyVisor = true;
+      if (rough <= 0.30 && metal >= 0.80) hasMetallicCarbine = true;
+      if (rough >= 0.84 && metal <= 0.05) hasMatteBdu = true;
+    }
+    assert.ok(hasGlossyVisor, 'operator must include glossy polycarbonate ballistic visor');
+    assert.ok(hasMetallicCarbine, 'operator must include metallic carbine');
+    assert.ok(hasMatteBdu, 'operator must include matte ripstop BDU fabric');
+    assert.equal(enemy.getAttribute('position').count, pos.count);
+  } finally {
+    friendly.dispose();
+    enemy.dispose();
+  }
+});

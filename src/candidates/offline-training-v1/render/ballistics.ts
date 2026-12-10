@@ -5,6 +5,7 @@ import { SECOND, type Actor, type GameState } from '../sim/types.js';
 export const MAX_TRACERS = 16;
 export const MAX_SPARKS = 64;
 export const MAX_DECALS = 24;
+export const MAX_SHELLS = 24;
 
 // Preallocated module-level scratch math objects: zero per-frame heap allocations in View.render().
 const scratchMat4 = new THREE.Matrix4();
@@ -15,6 +16,7 @@ const scratchPerpA = new THREE.Vector3();
 const scratchPerpB = new THREE.Vector3();
 const scratchScale = new THREE.Vector3(1, 1, 1);
 const scratchQuat = new THREE.Quaternion();
+const scratchEuler = new THREE.Euler();
 const scratchForward = new THREE.Vector3(0, 0, 1);
 const scratchUp = new THREE.Vector3(0, 1, 0);
 const scratchAltUp = new THREE.Vector3(1, 0, 0);
@@ -56,12 +58,13 @@ export function createVolumetricSmokeMaterial(densityScale = 1.12): THREE.Shader
       varying float vViewDist;
       varying float vMacroBillow;
       void main() {
-        float w1 = sin(position.x * 3.2 + uTime * 1.35) * cos(position.z * 3.0 - uTime * 1.05);
-        float w2 = sin(position.y * 4.5 + position.x * 2.4 + uTime * 1.65);
-        float w3 = cos(position.z * 5.4 - position.y * 2.8 + uTime * 1.15);
-        float wave = 0.50 * w1 + 0.32 * w2 + 0.18 * w3;
+        float w1 = sin(position.x * 2.9 + uTime * 1.25) * cos(position.z * 2.7 - uTime * 0.95);
+        float w2 = sin(position.y * 4.2 + position.x * 2.6 + uTime * 1.55);
+        float w3 = cos(position.z * 5.6 - position.y * 3.1 + uTime * 1.10);
+        float w4 = sin((position.x - position.z) * 7.2 + position.y * 5.4 - uTime * 1.4);
+        float wave = 0.44 * w1 + 0.28 * w2 + 0.18 * w3 + 0.10 * w4;
         vMacroBillow = 0.5 + 0.44 * wave;
-        vec3 displaced = position + normal * (wave * 0.108);
+        vec3 displaced = position + normal * (wave * 0.215);
         vLocalPos = displaced;
         vec4 worldPos = modelMatrix * vec4(displaced, 1.0);
         vWorldPos = worldPos.xyz;
@@ -91,33 +94,65 @@ export function createVolumetricSmokeMaterial(densityScale = 1.12): THREE.Shader
         return dot(sin(p), cos(p.yzx));
       }
 
+      float billowField(vec3 p, vec3 flow) {
+        float n1 = triNoise(p * 2.8 + flow);
+        float n2 = triNoise(p * 6.1 - flow * 1.35);
+        float n3 = triNoise(p * 12.2 + flow * 1.85);
+        return smoothstep(-1.55, 1.55, n1) * 0.54
+             + smoothstep(-1.40, 1.45, n2) * 0.30
+             + smoothstep(-1.30, 1.30, n3) * 0.16;
+      }
+
       void main() {
         vec3 flow = vec3(uTime * 0.28, -uTime * 0.38, uTime * 0.22);
-        float n1 = triNoise(vLocalPos * 3.4 + flow);
-        float n2 = triNoise(vLocalPos * 7.2 - flow * 1.35);
-        float n3 = triNoise(vLocalPos * 12.5 + flow * 1.9);
-        float puff = smoothstep(-1.75, 1.85, n1) * 0.56 + smoothstep(-1.55, 1.65, n2) * 0.28 + smoothstep(-1.4, 1.4, n3) * 0.16;
-        float billow = clamp(vMacroBillow * 0.45 + puff * 0.72, 0.0, 1.0);
-        float creviceAO = smoothstep(0.14, 0.82, billow);
+        float puff = billowField(vLocalPos, flow);
+        float worldPuff = billowField(vWorldPos * 0.72, flow * 0.85);
+        float fineWisp = billowField(vWorldPos * 1.95, -flow * 1.35);
+        float eps = 0.085;
+        vec3 grad = vec3(
+          billowField(vLocalPos + vec3(eps, 0.0, 0.0), flow) - puff,
+          billowField(vLocalPos + vec3(0.0, eps, 0.0), flow) - puff,
+          billowField(vLocalPos + vec3(0.0, 0.0, eps), flow) - puff
+        ) / eps;
+        float billow = clamp(vMacroBillow * 0.28 + puff * 0.42 + worldPuff * 0.30, 0.0, 1.0);
+        float creviceAO = pow(smoothstep(0.16, 0.88, billow), 1.45);
 
         float ndv = clamp(dot(normalize(vViewNormal), normalize(vViewDir)), 0.0, 1.0);
-        float density = clamp(0.68 + 0.44 * billow, 0.28, 1.28) * uDensity;
-        float opticalDepth = pow(ndv, 1.78) * density;
-        float beerLambert = 1.0 - exp(-3.1 * opticalDepth);
-        float edgeSoft = smoothstep(0.04, 0.84, ndv) * beerLambert;
-        float groundSoft = smoothstep(-0.02, 0.30, vWorldPos.y);
-        float nearCameraSoft = smoothstep(0.55, 1.65, vViewDist);
+        // Sculpted solid-core cumulus smoke: noise feathers ONLY the outer grazing rim (ndv < 0.48),
+        // mathematically preventing interior holes or hollow loops while preserving soft wispy edges.
+        float rimZone = 1.0 - smoothstep(0.16, 0.50, ndv);
+        float edgeNoise = (worldPuff - 0.5) * 0.55 + (fineWisp - 0.5) * 0.25;
+        float wispMask = smoothstep(0.06, 0.44, ndv + edgeNoise * 0.34 * rimZone);
+        if (wispMask < 0.04) discard;
+        float centerFill = smoothstep(0.08, 0.42, ndv);
+        float density = clamp(0.74 + 0.42 * billow, 0.48, 1.32) * uDensity;
+        float opticalDepth = (0.58 + 0.42 * pow(ndv, 0.85)) * density * wispMask;
+        float beerLambert = 1.0 - exp(-3.45 * opticalDepth);
+        float wispEdge = mix(wispMask * beerLambert, 1.0, centerFill * 0.72);
+        float groundSoft = smoothstep(0.02, 0.34, vWorldPos.y);
+        float nearCameraSoft = smoothstep(0.16, 0.58, vViewDist);
 
-        vec3 sunDir = normalize(vec3(0.46, 0.82, 0.32));
-        float sunScatter = clamp(dot(normalize(vWorldNormal), sunDir) * 0.5 + 0.5, 0.0, 1.0);
-        float skyHemi = clamp(vWorldNormal.y * 0.48 + 0.52, 0.0, 1.0);
-        float lightMix = clamp(sunScatter * 0.38 + skyHemi * 0.22 + creviceAO * 0.48, 0.0, 1.0);
-        vec3 deepCrevice = uShade * (0.72 + 0.28 * creviceAO);
-        vec3 crown = min(vec3(0.96, 0.94, 0.90), uTint * 1.14);
-        vec3 litMid = mix(uTint * 0.88, crown, smoothstep(0.46, 0.94, lightMix));
-        vec3 col = mix(deepCrevice, litMid, smoothstep(0.12, 0.88, lightMix));
+        vec3 sunDir = normalize(vec3(0.48, 0.80, -0.36));
+        vec3 billowNormal = normalize(normalize(vWorldNormal) - grad * 0.78);
+        float lobeSun = clamp(dot(billowNormal, sunDir) * 0.5 + 0.5, 0.0, 1.0);
+        float skyHemi = clamp(billowNormal.y * 0.56 + 0.46, 0.0, 1.0);
+        float puffCrest = smoothstep(0.22, 0.84, billow);
+        float verticalShade = smoothstep(0.12, 1.55, vWorldPos.y);
+        float lightMix = clamp(
+          lobeSun * 0.38 + skyHemi * 0.28 + puffCrest * 0.26 + verticalShade * 0.14 - (1.0 - creviceAO) * 0.24,
+          0.0,
+          1.0
+        );
 
-        float alpha = clamp(uOpacity * edgeSoft * groundSoft * nearCameraSoft, 0.0, 0.96);
+        vec3 deepCrevice = mix(uShade * 0.90, uTint * 0.52, 0.26);
+        vec3 midBody = mix(uShade * 1.18, uTint * 0.92, smoothstep(0.16, 0.72, lightMix));
+        vec3 crown = min(vec3(0.96, 0.96, 0.94), uTint * 1.08);
+        vec3 col = mix(deepCrevice, midBody, smoothstep(0.08, 0.52, lightMix));
+        col = mix(col, crown, smoothstep(0.58, 0.90, lightMix) * smoothstep(0.38, 0.82, lobeSun));
+        float depthHaze = smoothstep(3.5, 16.0, vViewDist);
+        col = mix(col, mix(uShade * 1.15, uTint * 0.86, 0.55), depthHaze * 0.34);
+
+        float alpha = clamp(uOpacity * wispEdge * groundSoft * nearCameraSoft, 0.0, 0.98);
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -172,19 +207,20 @@ export function createSonarDomeMaterial(): THREE.ShaderMaterial {
         if (nearCameraSoft <= 0.002) discard;
 
         float ndv = clamp(dot(normalize(vViewNormal), normalize(vViewDir)), 0.0, 1.0);
-        float rim = pow(1.0 - ndv, 2.15) * smoothstep(0.02, 0.22, ndv);
-        float groundBand = 1.0 - smoothstep(0.025, 0.26, vWorldPos.y);
+        float rim = pow(1.0 - ndv, 1.85) * smoothstep(0.02, 0.20, ndv);
+        float groundBand = 1.0 - smoothstep(0.025, 0.38, vWorldPos.y);
 
         vec3 nPos = normalize(vLocalPos);
         float latWave = abs(sin(nPos.y * 18.84955 - uTime * 4.2));
-        float latLine = smoothstep(0.92, 0.995, latWave);
+        float latLine = smoothstep(0.84, 0.985, latWave);
         float azim = atan(nPos.x, nPos.z);
-        float merLine = smoothstep(0.94, 0.996, abs(cos(azim * 8.0)));
-        float scanBands = clamp(latLine * 0.65 + merLine * 0.45, 0.0, 1.0);
+        float merLine = smoothstep(0.88, 0.99, abs(cos(azim * 8.0)));
+        float sweepWave = exp(-abs(nPos.y - fract(uTime * 0.55)) * 12.0);
+        float scanBands = clamp(latLine * 0.72 + merLine * 0.52 + sweepWave * 0.65, 0.0, 1.0);
 
-        float structure = rim * 0.52 + groundBand * 0.78 + scanBands * 0.46;
-        float alpha = clamp(structure * uOpacity * nearCameraSoft, 0.0, 0.64);
-        vec3 col = mix(uColor, vec3(0.86, 1.0, 0.97), clamp(groundBand * 0.45 + scanBands * 0.35, 0.0, 0.75));
+        float structure = rim * 0.68 + groundBand * 0.92 + scanBands * 0.62;
+        float alpha = clamp(structure * uOpacity * nearCameraSoft, 0.0, 0.82);
+        vec3 col = mix(uColor, vec3(0.90, 1.0, 0.98), clamp(groundBand * 0.55 + scanBands * 0.42, 0.0, 0.85));
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -237,6 +273,7 @@ export class BallisticVfx {
   readonly tracers: THREE.InstancedMesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
   readonly sparks: THREE.InstancedMesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
   readonly decals: THREE.InstancedMesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
+  readonly shells: THREE.InstancedMesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
   readonly beaconHologram = new THREE.Group();
 
   private readonly muzzleFinA: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
@@ -262,7 +299,7 @@ export class BallisticVfx {
     // 1. First-person multi-lobe star muzzle flash (attached by View to weapon group)
     this.muzzleStar.userData.lightingCue = true;
     this.muzzleStar.visible = false;
-    const finMat = new THREE.MeshBasicMaterial({ color: 0xffc068, side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true, opacity: 0.88 });
+    const finMat = new THREE.MeshBasicMaterial({ color: 0xffc068, side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true, opacity: 0.76 });
     finMat.toneMapped = false;
     const diamond = (rx: number, ry: number) => {
       const g = new THREE.BufferGeometry();
@@ -270,8 +307,8 @@ export class BallisticVfx {
       g.computeVertexNormals();
       return g;
     };
-    this.muzzleFinA = new THREE.Mesh(diamond(0.072, 0.013), finMat);
-    this.muzzleFinB = new THREE.Mesh(diamond(0.013, 0.072), finMat);
+    this.muzzleFinA = new THREE.Mesh(diamond(0.056, 0.010), finMat);
+    this.muzzleFinB = new THREE.Mesh(diamond(0.010, 0.056), finMat);
     this.muzzleFinA.rotation.z = Math.PI * 0.25;
     this.muzzleFinB.rotation.z = Math.PI * 0.25;
     this.muzzleFinA.userData.noShadow = true;
@@ -282,8 +319,8 @@ export class BallisticVfx {
     trackMaterial(finMat);
 
     // 2. Pooled high-velocity ballistic tracers (1 single InstancedMesh draw when active)
-    const tracerGeo = new THREE.BoxGeometry(0.015, 0.015, 1.0);
-    const tracerMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.88, depthWrite: false });
+    const tracerGeo = new THREE.BoxGeometry(0.009, 0.009, 1.0);
+    const tracerMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.76, depthWrite: false });
     tracerMat.toneMapped = false;
     this.tracers = new THREE.InstancedMesh(tracerGeo, tracerMat, MAX_TRACERS);
     this.tracers.frustumCulled = false;
@@ -298,8 +335,8 @@ export class BallisticVfx {
     trackMaterial(tracerMat);
 
     // 3. Pooled directional impact sparks (1 single InstancedMesh draw when active)
-    const sparkGeo = new THREE.BoxGeometry(0.036, 0.036, 0.25);
-    const sparkMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false });
+    const sparkGeo = new THREE.BoxGeometry(0.044, 0.044, 0.42);
+    const sparkMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.98, depthWrite: false });
     sparkMat.toneMapped = false;
     this.sparks = new THREE.InstancedMesh(sparkGeo, sparkMat, MAX_SPARKS);
     this.sparks.frustumCulled = false;
@@ -333,6 +370,23 @@ export class BallisticVfx {
     trackGeometry(decalGeo);
     trackMaterial(decalMat);
 
+    // 4b. Pooled ejected spinning brass shell casings (1 single InstancedMesh draw during firefights)
+    const shellGeo = new THREE.CylinderGeometry(0.0055, 0.0064, 0.029, 6);
+    shellGeo.rotateX(Math.PI * 0.5);
+    const shellMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    shellMat.toneMapped = false;
+    this.shells = new THREE.InstancedMesh(shellGeo, shellMat, MAX_SHELLS);
+    this.shells.frustumCulled = false;
+    this.shells.visible = false;
+    this.shells.count = 0;
+    this.shells.userData.lightingCue = true;
+    this.shells.userData.noShadow = true;
+    scratchColor.setRGB(1.0, 0.78, 0.36);
+    for (let i = 0; i < MAX_SHELLS; i++) this.shells.setColorAt(i, scratchColor);
+    scene.add(this.shells);
+    trackGeometry(shellGeo);
+    trackMaterial(shellMat);
+
     // 5. Planted Relay Beacon physical pylon, hovering energy core, gimbal rings & holographic sky-pillar
     // NOTE: children[0] MUST remain `beaconPillar` and children[1] `beaconRing` for test & contract stability.
     this.beaconHologram.userData.lightingCue = true;
@@ -356,20 +410,20 @@ export class BallisticVfx {
     this.beaconRing.position.y = 0.04;
     this.beaconRing.userData.noShadow = true;
 
-    const pylonGeo = new THREE.CylinderGeometry(0.16, 0.34, 0.98, 6);
-    const pylonMat = new THREE.MeshStandardMaterial({ color: 0x172b35, roughness: 0.38, metalness: 0.62 });
+    const pylonGeo = new THREE.CylinderGeometry(0.20, 0.38, 1.08, 6);
+    const pylonMat = new THREE.MeshStandardMaterial({ color: 0x203b48, emissive: 0x1b3c48, emissiveIntensity: 0.72, roughness: 0.34, metalness: 0.58 });
     this.beaconPylon = new THREE.Mesh(pylonGeo, pylonMat);
-    this.beaconPylon.position.y = 0.49;
+    this.beaconPylon.position.y = 0.54;
     this.beaconPylon.userData.noShadow = true;
 
-    const coreGeo = new THREE.OctahedronGeometry(0.24, 0);
-    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffd27a });
+    const coreGeo = new THREE.OctahedronGeometry(0.28, 0);
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffd888 });
     coreMat.toneMapped = false;
     this.beaconCore = new THREE.Mesh(coreGeo, coreMat);
-    this.beaconCore.position.y = 1.28;
+    this.beaconCore.position.y = 1.38;
     this.beaconCore.userData.noShadow = true;
 
-    const gimbalGeo = new THREE.TorusGeometry(0.48, 0.024, 10, 36);
+    const gimbalGeo = new THREE.TorusGeometry(0.52, 0.032, 10, 36);
     const gimbalMat = new THREE.MeshBasicMaterial({
       color: 0xffc464,
       transparent: true,
@@ -429,6 +483,7 @@ export class BallisticVfx {
 
     let tracerIdx = 0;
     let sparkIdx = 0;
+    let shellIdx = 0;
     let decalsDirty = false;
 
     for (let i = 0; i < effects.length; i++) {
@@ -450,6 +505,52 @@ export class BallisticVfx {
           this.stampDecal(impact.origin.x, impact.origin.y, impact.origin.z, impact.end.x, impact.end.y, impact.end.z, key);
           decalsDirty = true;
         }
+      }
+
+      // Parabolic spinning brass shell casing ejection from receiver port (0..540ms)
+      if (e.age < 540 && shellIdx < MAX_SHELLS) {
+        const t = e.age * 0.001;
+        const seed = (shot.time ^ actorIdHash(shot.actorId)) >>> 0;
+        let sx = impact.origin.x;
+        let sy = impact.origin.y;
+        let sz = -impact.origin.z;
+        let vx = 0, vy = 0, vz = 0;
+        if (!observing && shot.actorId === player.id) {
+          const cosY = Math.cos(cameraYaw), sinY = Math.sin(cameraYaw), cosP = Math.cos(cameraPitch), sinP = Math.cos(cameraPitch) !== 0 ? Math.sin(cameraPitch) : 0;
+          const rightX = cosY, rightZ = sinY;
+          const fwdX = sinY * cosP, fwdY = sinP, fwdZ = -cosY * cosP;
+          const upX = -sinY * sinP, upY = cosP, upZ = cosY * sinP;
+          sx += rightX * 0.19 - upX * 0.10 + fwdX * 0.42;
+          sy += -upY * 0.10 + fwdY * 0.42;
+          sz += rightZ * 0.19 - upZ * 0.10 + fwdZ * 0.42;
+          const ejectRight = 1.65 + ((seed & 15) / 15) * 0.45;
+          const ejectUp = 1.28 + (((seed >> 4) & 15) / 15) * 0.36;
+          const ejectBack = -0.32 - (((seed >> 8) & 7) / 7) * 0.22;
+          vx = rightX * ejectRight + upX * ejectUp + fwdX * ejectBack;
+          vy = upY * ejectUp + fwdY * ejectBack;
+          vz = rightZ * ejectRight + upZ * ejectUp + fwdZ * ejectBack;
+        } else {
+          const sideAngle = ((seed % 63) / 63) * 0.65;
+          sx += Math.cos(sideAngle) * 0.18;
+          sy -= 0.14;
+          sz += Math.sin(sideAngle) * 0.18;
+          vx = Math.cos(sideAngle) * 1.45;
+          vy = 1.22;
+          vz = Math.sin(sideAngle) * 1.45;
+        }
+        let py = sy + vy * t - 4.9 * t * t;
+        if (py < 0.015) py = 0.015 + Math.min(0.18, Math.abs(py - 0.015) * 0.28);
+        scratchPos.set(sx + vx * t, py, sz + vz * t);
+        scratchEuler.set(t * 27 + (seed & 7), t * 19 + ((seed >> 3) & 7), t * 33);
+        scratchQuat.setFromEuler(scratchEuler);
+        const shellScale = shot.weapon === 'pistol' ? 0.82 : 1.05;
+        scratchScale.set(shellScale, shellScale, shellScale);
+        scratchMat4.compose(scratchPos, scratchQuat, scratchScale);
+        this.shells.setMatrixAt(shellIdx, scratchMat4);
+        const glint = 0.76 + 0.24 * Math.abs(Math.sin(t * 26 + (seed & 15)));
+        scratchColor.setRGB(glint, 0.79 * glint, 0.37 * glint);
+        this.shells.setColorAt(shellIdx, scratchColor);
+        shellIdx++;
       }
 
       // High-visibility muzzle-to-impact ballistic tracer beam (0..135ms)
@@ -520,17 +621,17 @@ export class BallisticVfx {
         scratchPerpB.crossVectors(scratchDir, scratchPerpA).normalize();
 
         const t = e.age / 185;
-        const travel = 0.24 + Math.sqrt(t) * 0.78;
+        const travel = 0.32 + Math.sqrt(t) * 1.12;
         const seedBase = (shot.time ^ actorIdHash(shot.actorId)) >>> 0;
 
-        if (shot.part === 'head') scratchColor.setRGB(1.0, 0.94, 0.52);
-        else if (impact.kind === 'actor') scratchColor.setRGB(1.0, 0.68, 0.32);
-        else scratchColor.setRGB(0.99, 0.88, 0.64);
+        if (shot.part === 'head') scratchColor.setRGB(1.0, 0.96, 0.56);
+        else if (impact.kind === 'actor') scratchColor.setRGB(1.0, 0.72, 0.30);
+        else scratchColor.setRGB(1.0, 0.90, 0.64);
 
         const cx = impact.end.x, cy = impact.end.y, cz = -impact.end.z;
         for (let s = 0; s < 6; s++) {
           const angle = ((seedBase % 97) * 0.0647) + s * 1.04719755;
-          const spread = 0.88 + (s % 2) * 0.34;
+          const spread = 0.96 + (s % 2) * 0.38;
           const vx = scratchDir.x * 0.55 + (scratchPerpA.x * Math.cos(angle) + scratchPerpB.x * Math.sin(angle)) * spread;
           const vy = scratchDir.y * 0.55 + (scratchPerpA.y * Math.cos(angle) + scratchPerpB.y * Math.sin(angle)) * spread - t * 0.28;
           const vz = scratchDir.z * 0.55 + (scratchPerpA.z * Math.cos(angle) + scratchPerpB.z * Math.sin(angle)) * spread;
@@ -541,8 +642,8 @@ export class BallisticVfx {
             cz + scratchEnd.z * travel,
           );
           scratchQuat.setFromUnitVectors(scratchForward, scratchEnd);
-          const fade = Math.max(0.24, 1 - t * 0.85);
-          scratchScale.set(fade * 1.32, fade * 1.32, fade * (shot.part === 'head' ? 1.85 : 1.45));
+          const fade = Math.max(0.28, 1 - t * 0.80);
+          scratchScale.set(fade * 1.48, fade * 1.48, fade * (shot.part === 'head' ? 2.15 : 1.65));
           scratchMat4.compose(scratchPos, scratchQuat, scratchScale);
           this.sparks.setMatrixAt(sparkIdx, scratchMat4);
           this.sparks.setColorAt(sparkIdx, scratchColor);
@@ -563,6 +664,13 @@ export class BallisticVfx {
     if (sparkIdx > 0) {
       this.sparks.instanceMatrix.needsUpdate = true;
       if (this.sparks.instanceColor) this.sparks.instanceColor.needsUpdate = true;
+    }
+
+    this.shells.count = shellIdx;
+    this.shells.visible = shellIdx > 0;
+    if (shellIdx > 0) {
+      this.shells.instanceMatrix.needsUpdate = true;
+      if (this.shells.instanceColor) this.shells.instanceColor.needsUpdate = true;
     }
 
     if (decalsDirty) {
@@ -651,6 +759,8 @@ export class BallisticVfx {
     this.tracers.visible = false;
     this.sparks.count = 0;
     this.sparks.visible = false;
+    this.shells.count = 0;
+    this.shells.visible = false;
     this.decals.count = 0;
     this.decals.visible = false;
     this.decalCursor = 0;

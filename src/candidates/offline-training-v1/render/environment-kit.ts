@@ -135,40 +135,13 @@ export function createWallGrime() {
   canvas.width = canvas.height = size;
   const context = canvas.getContext('2d');
   if (!context) return null;
-  const top = new Array<number>(size + 1);
-  for (let x = 0; x <= size; x++) {
-    const wave = Math.sin(x * .047) * 14 + Math.sin(x * .013 + 1.7) * 24 + Math.sin(x * .19) * 5;
-    top[x] = 96 + wave;
-  }
-  context.beginPath(); context.moveTo(0, size);
-  for (let x = 0; x <= size; x++) context.lineTo(x, top[x]!);
-  context.lineTo(size, size); context.closePath();
-  const wash = context.createLinearGradient(0, 76, 0, size);
-  wash.addColorStop(0, 'rgba(74,84,72,.07)');
-  wash.addColorStop(.30, 'rgba(66,76,66,.36)');
-  wash.addColorStop(.68, 'rgba(47,58,51,.62)');
-  wash.addColorStop(1, 'rgba(32,43,38,.82)');
-  context.fillStyle = wash; context.fill();
-  context.save(); context.clip();
-  // Rain runs: varying widths and lengths pull the top edge down unevenly.
-  for (let i = 0; i < 128; i++) {
-    const x = (i * 61.7) % size, length = 20 + ((i * 37) % 118), alpha = .03 + ((i * 13) % 9) * .009;
-    context.fillStyle = `rgba(34,44,39,${alpha})`;
-    context.fillRect(x, top[Math.floor(x)]! + 2, 1 + (i % 3), length);
-  }
-  // Warm dust and splash-back along the very foot, cool wash above it.
-  const dust = context.createLinearGradient(0, size, 0, size - 68);
-  dust.addColorStop(0, 'rgba(178,160,126,.46)');
-  dust.addColorStop(.55, 'rgba(148,134,108,.22)');
-  dust.addColorStop(1, 'rgba(148,134,108,0)');
-  context.fillStyle = dust; context.fillRect(0, size - 58, size, 58);
-  for (let i = 0; i < 9; i++) {
-    const x = 10 + i * 29, width = 10 + (i * 11) % 22;
-    const splash = context.createLinearGradient(0, size, 0, size - 34);
-    splash.addColorStop(0, 'rgba(66,76,62,.18)'); splash.addColorStop(1, 'rgba(66,76,62,0)');
-    context.fillStyle = splash; context.fillRect(x, size - 34, width, 34);
-  }
-  context.restore();
+  // Crisp architectural floor-contact AO gradient (replaces legacy 1.2m smeared olive grime haze)
+  const wash = context.createLinearGradient(0, size * 0.35, 0, size);
+  wash.addColorStop(0, 'rgba(18,22,26,0)');
+  wash.addColorStop(.58, 'rgba(18,22,26,.18)');
+  wash.addColorStop(1, 'rgba(12,16,20,.46)');
+  context.fillStyle = wash;
+  context.fillRect(0, 0, size, size);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping; texture.wrapT = THREE.ClampToEdgeWrapping;
@@ -186,13 +159,13 @@ export function wallGrimeGeometry(faces: readonly CourtyardFace[]): THREE.Buffer
   if (!faces.length) return null;
   const pieces: THREE.BufferGeometry[] = [];
   for (const face of faces) {
-    const plane = new THREE.PlaneGeometry(face.width, 1.2);
+    const plane = new THREE.PlaneGeometry(face.width, 0.16);
     const planeUv = plane.getAttribute('uv');
     const repeat = Math.max(1, face.width / 4);
     for (let i = 0; i < planeUv.count; i++) planeUv.setX(i, planeUv.getX(i) * repeat);
     planeUv.needsUpdate = true;
     plane.rotateY(face.rotationY);
-    plane.translate(face.center.x, 0.6, face.center.z);
+    plane.translate(face.center.x, 0.08, face.center.z);
     pieces.push(plane);
   }
   const merged = mergeGeometries(pieces, false);

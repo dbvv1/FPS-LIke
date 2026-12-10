@@ -1,14 +1,20 @@
 import * as THREE from 'three';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+
+const skyHdrURL = new URL('../../../../assets/environment/pbr-courtyard-v2/sky_equirect.hdr', import.meta.url).href;
 
 /**
- * Presentation-only sky for the courtyard: one shader dome with broad lit and
- * shadowed cloud masses, plus an environment probe derived from that same dome.
- * The dome carries no shadow and never writes depth, so it cannot occlude props,
- * actors or the shadow cascade.
+ * Presentation-only 3A sky for the courtyard:
+ * Starts synchronously with a procedural sky dome + PMREM probe (zero blank frames,
+ * Node-test deterministic), and in browser WebGL2 upgrades seamlessly to the
+ * Gemini 3 Nano Banana + a1dbv hdri-prepare 32-bit Radiance RLE `.hdr` environment
+ * via Three.js r180+ `HDRLoader` + `PMREMGenerator.fromEquirectangular()`.
  */
 export type CourtyardSky = {
   mesh: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   environment: THREE.WebGLRenderTarget | null;
+  settled: boolean;
+  info: { hdrFile: string; hdrLoaded: boolean; pmremActive: boolean; resolution: readonly [number, number] };
   dispose(): void;
 };
 
@@ -17,7 +23,6 @@ varying vec3 vSkyDirection;
 void main() {
   vSkyDirection = normalize(position);
   vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  // Stretch the dome to the far plane; direction stays camera-local to the dome.
   gl_Position = clip.xyww;
 }`;
 
@@ -27,6 +32,8 @@ uniform vec3 uZenith;
 uniform vec3 uGround;
 uniform vec3 uSunColor;
 uniform vec3 uSunDirection;
+uniform sampler2D uEquirectMap;
+uniform float uHasEquirect;
 varying vec3 vSkyDirection;
 
 float hash21(vec2 p) {
@@ -54,15 +61,21 @@ float fbm(vec2 p) {
 
 void main() {
   vec3 direction = normalize(vSkyDirection);
-  float height = direction.y;
+  if (uHasEquirect > 0.5) {
+    float phi = atan(direction.z, direction.x);
+    float theta = asin(clamp(direction.y, -1.0, 1.0));
+    vec2 eqUv = vec2(phi / 6.28318530718 + 0.5, theta / 3.14159265359 + 0.5);
+    vec3 hdr = texture2D(uEquirectMap, eqUv).rgb;
+    // Compress ultra-bright solar core for the background sky dome while PMREM retains full 9.0 EV radiance
+    vec3 domeCol = hdr / (vec3(1.0) + hdr * 0.22);
+    gl_FragColor = vec4(max(domeCol, vec3(0.0)), 1.0);
+    return;
+  }
 
-  // Warm haze near the horizon, cool zenith. The lower hemisphere keeps a
-  // muted ground bounce so PMREM does not light objects from below with black.
+  float height = direction.y;
   vec3 colour = mix(uHorizon, uZenith, pow(smoothstep(-0.02, 1.0, height), 0.82));
   colour = mix(uGround, colour, smoothstep(-0.14, 0.045, height));
 
-  // Two cloud fields: broad masses and a finer tonal break-up. Projecting on the
-  // XZ plane keeps the cloud scale stable as the camera turns.
   vec2 plane = direction.xz / max(0.16, height + 0.20);
   vec2 broad = plane * 0.40 + vec2(0.7, -0.4);
   vec2 detail = plane * 0.88 + vec2(4.3, 2.1);
@@ -74,8 +87,6 @@ void main() {
     smoothstep(0.30, 0.78, breakup * 0.65 + mass * 0.35));
   colour = mix(colour, cloudTone, cloud * 0.84);
 
-  // A restrained sun disk and halo make the directional key readable in the
-  // sky without turning the whole upper field into a bloom.
   float sun = max(dot(direction, normalize(uSunDirection)), 0.0);
   colour = mix(colour, uSunColor, pow(sun, 4.0) * 0.14);
   colour += uSunColor * pow(sun, 320.0) * 1.35;
@@ -83,18 +94,29 @@ void main() {
   gl_FragColor = vec4(max(colour, vec3(0.0)), 1.0);
 }`;
 
-export function createCourtyardSky(renderer: THREE.WebGLRenderer, sunDirection: THREE.Vector3): CourtyardSky {
+export function createCourtyardSky(
+  renderer: THREE.WebGLRenderer,
+  sunDirection: THREE.Vector3,
+  onEnvironment?: (texture: THREE.Texture) => void,
+): CourtyardSky {
   const geometry = new THREE.SphereGeometry(70, 40, 24);
+  const placeholderTex = new THREE.DataTexture(new Uint8Array([128, 160, 200, 255]), 1, 1);
+  placeholderTex.needsUpdate = true;
   const material = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, fog: false,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
     uniforms: {
       uHorizon: { value: new THREE.Color(0xbfc8c2) },
-      uZenith: { value: new THREE.Color(0x5b84b2) },
-      uGround: { value: new THREE.Color(0x7d7769) },
+      uZenith: { value: new THREE.Color(0x4c79ad) },
+      uGround: { value: new THREE.Color(0x746e62) },
       uSunColor: { value: new THREE.Color(0xfff0d0) },
       uSunDirection: { value: sunDirection.clone().normalize() },
+      uEquirectMap: { value: placeholderTex },
+      uHasEquirect: { value: 0 },
     },
-    vertexShader, fragmentShader,
+    vertexShader,
+    fragmentShader,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'courtyard-sky';
@@ -103,6 +125,10 @@ export function createCourtyardSky(renderer: THREE.WebGLRenderer, sunDirection: 
   mesh.userData.noShadow = true;
 
   let environment: THREE.WebGLRenderTarget | null = null;
+  let hdrEquirect: THREE.DataTexture | null = null;
+  let disposed = false;
+  let settled = !(typeof window !== 'undefined' && typeof fetch === 'function');
+
   try {
     const probe = new THREE.Scene();
     const source = new THREE.Mesh(geometry, material);
@@ -114,5 +140,66 @@ export function createCourtyardSky(renderer: THREE.WebGLRenderer, sunDirection: 
   } catch {
     environment = null;
   }
-  return { mesh, environment, dispose() { environment?.dispose(); } };
+
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    const loader = new HDRLoader();
+    loader.loadAsync(skyHdrURL).then(hdrTex => {
+      if (disposed) {
+        hdrTex.dispose();
+        return;
+      }
+      hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+      hdrTex.minFilter = THREE.LinearFilter;
+      hdrTex.magFilter = THREE.LinearFilter;
+      hdrTex.needsUpdate = true;
+      hdrEquirect = hdrTex;
+      try {
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        pmrem.compileEquirectangularShader();
+        const nextEnv = pmrem.fromEquirectangular(hdrTex);
+        pmrem.dispose();
+        const prevEnv = environment;
+        environment = nextEnv;
+        material.uniforms['uEquirectMap']!.value = hdrTex;
+        material.uniforms['uHasEquirect']!.value = 1;
+        onEnvironment?.(nextEnv.texture);
+        prevEnv?.dispose();
+      } catch {
+        hdrTex.dispose();
+        hdrEquirect = null;
+      } finally {
+        settled = true;
+      }
+    }).catch(() => {
+      // Retain procedural sky fallback if offline test fixture blocks HDR fetch
+      settled = true;
+    });
+  }
+
+  return {
+    mesh,
+    get environment() {
+      return environment;
+    },
+    get settled() {
+      return settled;
+    },
+    get info() {
+      return {
+        hdrFile: 'sky_equirect.hdr',
+        hdrLoaded: hdrEquirect !== null,
+        pmremActive: environment !== null,
+        resolution: [1024, 512] as const,
+      };
+    },
+    dispose() {
+      disposed = true;
+      settled = true;
+      environment?.dispose();
+      environment = null;
+      hdrEquirect?.dispose();
+      hdrEquirect = null;
+      placeholderTex.dispose();
+    },
+  };
 }

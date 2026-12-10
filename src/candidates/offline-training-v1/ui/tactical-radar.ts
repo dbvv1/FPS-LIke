@@ -5,7 +5,7 @@ import { SECOND, type Actor, type GameState, type Vec3 } from '../sim/types.js';
 export const RADAR_SIZE = 168;
 export const RADAR_RADIUS = 74;
 export const RADAR_SCALE = 4.25; // pixels per world meter (~17.4m radius around viewer)
-export const RADAR_SAFE_ICON_RADIUS = RADAR_RADIUS - 14; // 14px moat prevents bezel clipping & N-badge crowding
+export const RADAR_SAFE_ICON_RADIUS = RADAR_RADIUS - 17; // 17px moat prevents bezel clipping & N-badge crowding
 
 export type RadarPoint = {
   x: number;
@@ -93,13 +93,13 @@ export function declusterRadarIcons(
   points: ReadonlyArray<{ x: number; y: number }>,
   center = RADAR_SIZE * 0.5,
   maxRadius = RADAR_SAFE_ICON_RADIUS,
-  minSep = 12.2,
+  minSep = 14.0,
   fixedAvoid: ReadonlyArray<{ x: number; y: number; radius: number }> = [],
 ): Array<{ x: number; y: number }> {
   const out = points.map(p => ({ x: p.x, y: p.y }));
   if (out.length === 0) return out;
 
-  for (let iter = 0; iter < 8; iter++) {
+  for (let iter = 0; iter < 12; iter++) {
     for (let i = 0; i < out.length; i++) {
       const a = out[i]!;
       for (let f = 0; f < fixedAvoid.length; f++) {
@@ -142,6 +142,27 @@ export function declusterRadarIcons(
     }
     for (let i = 0; i < out.length; i++) {
       const p = out[i]!;
+      for (let f = 0; f < fixedAvoid.length; f++) {
+        const av = fixedAvoid[f]!;
+        let dx = p.x - av.x;
+        let dy = p.y - av.y;
+        const d = Math.hypot(dx, dy);
+        if (d < av.radius) {
+          if (d < 1e-4) {
+            dx = center - av.x;
+            dy = center - av.y;
+            const dl = Math.hypot(dx, dy) || 1;
+            dx /= dl;
+            dy /= dl;
+          } else {
+            dx /= d;
+            dy /= d;
+          }
+          const push = (av.radius - d) * 1.02;
+          p.x += dx * push;
+          p.y += dy * push;
+        }
+      }
       const rx = p.x - center;
       const ry = p.y - center;
       const r = Math.hypot(rx, ry);
@@ -184,7 +205,7 @@ export function buildRadarSnapshot(
   const cosY = Math.cos(viewYaw);
   const sinY = Math.sin(viewYaw);
 
-  const northR = RADAR_RADIUS - 1;
+  const northR = RADAR_RADIUS - 10;
   const north = {
     x: center - sinY * northR,
     y: center - cosY * northR,
@@ -430,8 +451,9 @@ export class TacticalRadar {
     const halfFov = (40 * Math.PI) / 180;
     const coneLen = RADAR_RADIUS;
     const grad = ctx.createRadialGradient(c, c, 4, c, c, coneLen);
-    grad.addColorStop(0, 'rgba(111, 211, 198, 0.20)');
-    grad.addColorStop(1, 'rgba(111, 211, 198, 0.01)');
+    grad.addColorStop(0, 'rgba(226, 246, 250, 0.30)');
+    grad.addColorStop(0.55, 'rgba(206, 238, 244, 0.14)');
+    grad.addColorStop(1, 'rgba(206, 238, 244, 0.04)');
     ctx.beginPath();
     ctx.moveTo(c, c);
     ctx.arc(c, c, coneLen, -Math.PI * 0.5 - halfFov, -Math.PI * 0.5 + halfFov);
@@ -439,7 +461,7 @@ export class TacticalRadar {
     ctx.fillStyle = grad;
     ctx.fill();
 
-    // Courtyard walls & low cover
+    // Courtyard walls & low cover in neutral architectural slate so utility rings & FOV never blend into cover
     for (let i = 0; i < snap.walls.length; i++) {
       const w = snap.walls[i]!;
       const pts = w.points;
@@ -447,12 +469,22 @@ export class TacticalRadar {
       ctx.moveTo(pts[0]![0], pts[0]![1]);
       for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j]![0], pts[j]![1]);
       ctx.closePath();
-      ctx.fillStyle = w.lowCover ? 'rgba(54, 92, 104, 0.72)' : 'rgba(31, 59, 71, 0.94)';
+      ctx.fillStyle = w.lowCover ? 'rgba(54, 68, 78, 0.78)' : 'rgba(24, 34, 42, 0.92)';
       ctx.fill();
-      ctx.strokeStyle = w.lowCover ? 'rgba(134, 189, 191, 0.45)' : 'rgba(125, 173, 177, 0.32)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = w.lowCover ? 'rgba(136, 154, 166, 0.34)' : 'rgba(98, 116, 128, 0.28)';
+      ctx.lineWidth = 0.95;
       ctx.stroke();
     }
+
+    // Crisp pale-ivory FOV boundary rays drawn over slate walls so both viewing edges stay unmistakable
+    ctx.strokeStyle = 'rgba(236, 250, 254, 0.64)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(c, c);
+    ctx.lineTo(c + Math.cos(-Math.PI * 0.5 - halfFov) * coneLen, c + Math.sin(-Math.PI * 0.5 - halfFov) * coneLen);
+    ctx.moveTo(c, c);
+    ctx.lineTo(c + Math.cos(-Math.PI * 0.5 + halfFov) * coneLen, c + Math.sin(-Math.PI * 0.5 + halfFov) * coneLen);
+    ctx.stroke();
 
     // Relay Beacon Site Zone (terrain-anchored)
     ctx.save();
@@ -468,52 +500,93 @@ export class TacticalRadar {
     ctx.stroke();
     ctx.restore();
 
-    // Active Smokes & Compact Recon Sonar Emitter Pips (cleanly contained inside radar interior)
+    // Active Smokes & Compact Recon Sonar Emitter Pips (coalesce overlapping same-kind circles & keep ultra-light mist fills)
+    const mergedUtils: RadarUtilityCircle[] = [];
     for (let i = 0; i < snap.utilities.length; i++) {
-      const u = snap.utilities[i]!;
+      const cand = snap.utilities[i]!;
+      let absorbed = false;
+      for (let j = 0; j < mergedUtils.length; j++) {
+        const ex = mergedUtils[j]!;
+        if (ex.kind === cand.kind && ex.ally === cand.ally) {
+          const dist = Math.hypot(ex.x - cand.x, ex.y - cand.y);
+          if (dist < 11.5) {
+            ex.x = (ex.x + cand.x) * 0.5;
+            ex.y = (ex.y + cand.y) * 0.5;
+            ex.radiusPx = Math.max(ex.radiusPx, cand.radiusPx) + dist * 0.22;
+            ex.opacity = Math.max(ex.opacity, cand.opacity);
+            absorbed = true;
+            break;
+          }
+        }
+      }
+      if (!absorbed) mergedUtils.push({ ...cand });
+    }
+    for (let i = 0; i < mergedUtils.length; i++) {
+      const u = mergedUtils[i]!;
       ctx.save();
+      let ux = u.x;
+      let uy = u.y;
+      const ndx = ux - snap.north.x;
+      const ndy = uy - snap.north.y;
+      const nd = Math.hypot(ndx, ndy);
+      const minNorthClear = u.kind === 'smoke' ? 24 : 22;
+      if (nd < minNorthClear) {
+        const px = nd > 1e-4 ? ndx / nd : (c - snap.north.x) / (Math.hypot(c - snap.north.x, c - snap.north.y) || 1);
+        const py = nd > 1e-4 ? ndy / nd : (c - snap.north.y) / (Math.hypot(c - snap.north.x, c - snap.north.y) || 1);
+        ux = snap.north.x + px * minNorthClear;
+        uy = snap.north.y + py * minNorthClear;
+      }
       if (u.kind === 'smoke') {
-        const sr = Math.min(11.5, Math.max(3, u.radiusPx));
+        const sr = Math.min(8.6, Math.max(4, u.radiusPx));
         ctx.beginPath();
-        ctx.arc(u.x, u.y, sr, 0, Math.PI * 2);
+        ctx.arc(ux, uy, sr, 0, Math.PI * 2);
         ctx.fillStyle = u.ally
-          ? `rgba(148, 206, 208, ${(0.11 * u.opacity).toFixed(3)})`
-          : `rgba(212, 185, 158, ${(0.11 * u.opacity).toFixed(3)})`;
+          ? `rgba(198, 236, 240, ${(0.07 * u.opacity).toFixed(3)})`
+          : `rgba(244, 210, 174, ${(0.07 * u.opacity).toFixed(3)})`;
         ctx.fill();
-        ctx.setLineDash([3, 2]);
+        ctx.setLineDash([2.4, 2.4]);
         ctx.strokeStyle = u.ally
-          ? `rgba(111, 211, 198, ${(0.40 * u.opacity).toFixed(3)})`
-          : `rgba(237, 188, 120, ${(0.40 * u.opacity).toFixed(3)})`;
-        ctx.lineWidth = 1.0;
+          ? `rgba(186, 238, 242, ${(0.54 * u.opacity).toFixed(3)})`
+          : `rgba(252, 206, 146, ${(0.54 * u.opacity).toFixed(3)})`;
+        ctx.lineWidth = 0.95;
         ctx.stroke();
       } else {
-        // Compact sonar beacon emitter ring (never spans or clips at the outer bezel)
+        const ur = Math.hypot(ux - c, uy - c);
+        if (ur > RADAR_SAFE_ICON_RADIUS && ur > 1e-6) {
+          const k = RADAR_SAFE_ICON_RADIUS / ur;
+          ux = c + (ux - c) * k;
+          uy = c + (uy - c) * k;
+        }
         ctx.beginPath();
-        ctx.arc(u.x, u.y, 7.5, 0, Math.PI * 2);
+        ctx.arc(ux, uy, 5.8, 0, Math.PI * 2);
+        ctx.fillStyle = u.ally
+          ? `rgba(82, 232, 218, ${(0.06 * u.opacity).toFixed(3)})`
+          : `rgba(248, 146, 92, ${(0.06 * u.opacity).toFixed(3)})`;
+        ctx.fill();
         ctx.strokeStyle = u.ally
-          ? `rgba(92, 224, 210, ${(0.52 * u.opacity).toFixed(3)})`
-          : `rgba(244, 140, 86, ${(0.52 * u.opacity).toFixed(3)})`;
-        ctx.lineWidth = 1.1;
+          ? `rgba(110, 246, 234, ${(0.62 * u.opacity).toFixed(3)})`
+          : `rgba(255, 168, 114, ${(0.62 * u.opacity).toFixed(3)})`;
+        ctx.lineWidth = 1.0;
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(u.x, u.y, 2.2, 0, Math.PI * 2);
-        ctx.fillStyle = u.ally ? '#6fd3c6' : '#f48c56';
+        ctx.arc(ux, uy, 1.8, 0, Math.PI * 2);
+        ctx.fillStyle = u.ally ? '#8ef7ec' : '#ffa770';
         ctx.fill();
       }
       ctx.restore();
     }
 
-    // Build unified icon list (bomb + contacts) with center-arrow & North-badge repulsion
+    // Build unified icon list (bomb + contacts) with center-arrow & inset North-badge repulsion
     const rawIcons: Array<{ x: number; y: number }> = [];
     if (snap.droppedBomb) rawIcons.push({ x: snap.droppedBomb.x, y: snap.droppedBomb.y });
     for (let i = 0; i < snap.contacts.length; i++) {
       rawIcons.push({ x: snap.contacts[i]!.x, y: snap.contacts[i]!.y });
     }
     const fixedAvoid = [
-      { x: c, y: c, radius: 10.5 },
-      { x: snap.north.x, y: snap.north.y, radius: 14.5 },
+      { x: c, y: c, radius: 14.5 },
+      { x: snap.north.x, y: snap.north.y, radius: 25.0 },
     ];
-    const drawPositions = declusterRadarIcons(rawIcons, c, RADAR_SAFE_ICON_RADIUS, 12.2, fixedAvoid);
+    const drawPositions = declusterRadarIcons(rawIcons, c, RADAR_SAFE_ICON_RADIUS, 17.5, fixedAvoid);
     let posCursor = 0;
     const bombDrawPos = snap.droppedBomb ? drawPositions[posCursor++]! : null;
 
@@ -526,37 +599,40 @@ export class TacticalRadar {
       if (ct.kind === 'ally') {
         ctx.rotate(ct.heading);
         ctx.beginPath();
-        ctx.moveTo(0, -4.4);
-        ctx.lineTo(3.3, 3.2);
-        ctx.lineTo(0, 1.7);
-        ctx.lineTo(-3.3, 3.2);
+        ctx.moveTo(0, -4.3);
+        ctx.lineTo(3.1, 3.1);
+        ctx.lineTo(0, 1.5);
+        ctx.lineTo(-3.1, 3.1);
         ctx.closePath();
         ctx.lineJoin = 'round';
-        ctx.strokeStyle = '#051117';
-        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = '#040d12';
+        ctx.lineWidth = 2.6;
         ctx.stroke();
-        ctx.fillStyle = ct.carrier ? '#ffd98e' : '#6fd3c6';
+        ctx.fillStyle = ct.carrier ? '#ffe08a' : '#7ef0e2';
         ctx.fill();
       } else if (ct.kind === 'enemy-los') {
         ctx.rotate(Math.PI * 0.25);
         ctx.fillStyle = '#051117';
-        ctx.fillRect(-4.1, -4.1, 8.2, 8.2);
+        ctx.fillRect(-3.8, -3.8, 7.6, 7.6);
         ctx.fillStyle = '#ff5c4a';
-        ctx.fillRect(-3.0, -3.0, 6.0, 6.0);
+        ctx.fillRect(-2.7, -2.7, 5.4, 5.4);
         ctx.strokeStyle = '#ffe6df';
-        ctx.lineWidth = 0.85;
-        ctx.strokeRect(-3.0, -3.0, 6.0, 6.0);
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(-2.7, -2.7, 5.4, 5.4);
       } else if (ct.kind === 'enemy-recon') {
         ctx.rotate(Math.PI * 0.25);
         ctx.fillStyle = '#051117';
-        ctx.fillRect(-3.9, -3.9, 7.8, 7.8);
+        ctx.fillRect(-3.6, -3.6, 7.2, 7.2);
         ctx.fillStyle = '#ff9c3d';
-        ctx.fillRect(-2.8, -2.8, 5.6, 5.6);
+        ctx.fillRect(-2.5, -2.5, 5.0, 5.0);
       } else {
         ctx.beginPath();
-        ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(255, 174, 102, 0.85)';
-        ctx.lineWidth = 1.4;
+        ctx.arc(0, 0, 2.6, 0, Math.PI * 2);
+        ctx.strokeStyle = '#051117';
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255, 174, 102, 0.90)';
+        ctx.lineWidth = 1.1;
         ctx.stroke();
       }
       ctx.restore();

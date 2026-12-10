@@ -1,0 +1,263 @@
+{
+  "pipeline": "tools/pbr-pipeline/build_pbr_family.py",
+  "standard": "a1dbv Wave AAA-1 Nano Banana 3A Pipeline (Toroidal C1 Seam Closure + Linear Delighting + OpenGL +Y Normal + Packed Linear ORM + Radiance Adaptive RLE .hdr)",
+  "targetLookPhotometricBenchmark": {
+    "reference": "CS2 / Valorant Industrial Tactical Relay Courtyard (4:1:2 sun-to-fill ratio)",
+    "p5": 16.63,
+    "p50": 83.14,
+    "p95": 221.59,
+    "rms": 62.2
+  },
+  "materials": {
+    "concrete": {
+      "sourceMaster": "sources/concrete_nb_master.webp",
+      "audit": {
+        "rawBoundarySeamRmseU8": 14.278,
+        "postBoundarySeamRmseU8": 0.0,
+        "medianSrgbLuminance": 147.92,
+        "p5SrgbLuminance": 132.49,
+        "p95SrgbLuminance": 159.63,
+        "normalMeanZ": 245.55,
+        "meanAoU8": 232.93,
+        "meanRoughnessU8": 196.72,
+        "meanMetallicU8": 0.0,
+        "seamVsAdjRatioX": 0.0,
+        "seamVsAdjRatioY": 0.0,
+        "issues": []
+      },
+      "files": {
+        "albedo": {
+          "file": "concrete_albedo.webp",
+          "size": [
+            1024,
+            1024
+          ],
+          "channels": 3,
+          "bytes": 94384,
+          "sha256": "03aa7d05431ff13e49fd48c1eff371f8ca0589aa14074214aa11efb94244cbb2"
+        },
+        "normal": {
+          "file": "concrete_normal.webp",
+          "size": [
+            1024,
+            1024
+          ],
+          "channels": 3,
+          "bytes": 565148,
+          "sha256": "9de924c24aa8bbd467bcda0f56e57f5159a431d3eabe6c1a507b6763656d839e"
+        },
+        "orm": {
+          "file": "concrete_orm.webp",
+          "size": [
+            1024,
+            1024
+          ],
+          "channels": 3,
+          "bytes": 285732,
+          "sha256": "2a2cbc0cdb3a8e16e9f6c5bad9855239e791c561c8513a4879f72b19b2c49689"
+        }
+      }
+    },
+    "ground": {
+      "sourceMaster": "sources/ground_nb_master.webp",
+      "audit": {
+        "rawBoundarySeamRmseU8": 6.204,
+        "postBoundarySeamRmseU8": 0.0,
+        "medianSrgbLuminance": 128.78,
+        "p5SrgbLuminance": 104.13,
+        "p95SrgbLuminance": 135.27,
+        "normalMeanZ": 244.73,
+        "meanAoU8": 234.93,
+        "meanRoughnessU8": 188.92,
+        "meanMetallicU8": 0.0,
+        "seamVsAdjRatioX": 0.0,
+        "seamVsAdjRatioY": 0.0,
+        "issues": []
+      },
+      "files": {
+        "albedo": {
+          "file": "ground_albedo.webp",
+          "size": [
+            1024,
+            1024
+          ],
+          "channels": 3,
+          "bytes": 71116,
+          "sha256": "10319e4b2f4572dd14d40e55bb46036e84c6f121a9cdba32748755281c4c9e6c"
+        },
+        "normal": {
+          "file": "ground_normal.webp",
+          "size": [
+            1024,
+            1024
+          ],
+          "channels": 3,
+          "bytes": 582874,
+          "sha256": "fe1b4c0af32993aab31e017f2d4c5bee84802cad85acecbc661123127149a178"
+        },
+        "orm": {
+          "file": "ground_orm.webp",
+          "size": [
+            1024,
+            1024
+          ],
+          "channels": 3,
+          "bytes": 261540,
+          "sha256": "70756da22170af8d63f373c1e546a4a6c60503ec7287357ad860a19cd889e8dd"
+        }
+      }
+    },
+    "brick": {
+      "sourceMaster": "sources/brick_nb_master.webp",
+      "audit": {
+        "rawBoundarySeamRmseU8": 31.848,
+        "postBoundarySeamRmseU8": 0.088,
+        "medianSrgbLuminance": 104.26,
+        "p5SrgbLuminance": 77.43,
+        "p95SrgbLuminance": 152.95,
+        "normalMeanZ": 248.57,
+        "meanAoU8": 233.86,
+        "meanRoughnessU8": 204.57,
+        "meanMetallicU8": 0.0,
+        "seamVsAdjRatioX": 0.003,
+        "seamVsAdjRatioY": 0.002,
+        "issues": []
+      },
+      "files": {
+        "albedo": {
+          "file": "brick_albedo.webp",
+          "size": [
+            1024,
+            1024
+          ],
+          "channels": 3,
+          "bytes": 73712,
+          "sha256": "a0cdc6be12943d35b8e3fb7d4abeadcd0609b2318fbfc84804485fddf4f73bd7"
+        },
+        "normal": {
+          "file": "brick_normal.webp",
+          "size": [
+            1024,
+            1024
+          ],
+          "channels": 3,
+          "bytes": 470866,
+          "sha256": "833d35379512bc37b53c7ee5256be942ca574fb933de05f3606bd5b7979280f8"
+        },
+        "orm": {
+          "file": "brick_orm.webp",
+          "size": [
+            1024,
+            1024
+          ],
+          "channels": 3,
+          "bytes": 228504,
+          "sha256": "c13b51e004d65327c8735feb978c9e28faa74e3a6670f56e318dcfea9c915200"
+        }
+      }
+    },
+    "metal": {
+      "sourceMaster": "sources/metal_nb_master.webp",
+      "audit": {
+        "rawBoundarySeamRmseU8": 1.726,
+        "postBoundarySeamRmseU8": 0.068,
+        "medianSrgbLuminance": 66.23,
+        "p5SrgbLuminance": 63.23,
+        "p95SrgbLuminance": 68.37,
+        "normalMeanZ": 251.74,
+        "meanAoU8": 239.86,
+        "meanRoughnessU8": 77.27,
+        "meanMetallicU8": 216.53,
+        "seamVsAdjRatioX": 0.024,
+        "seamVsAdjRatioY": 0.01,
+        "issues": []
+      },
+      "files": {
+        "albedo": {
+          "file": "metal_albedo.webp",
+          "size": [
+            512,
+            512
+          ],
+          "channels": 3,
+          "bytes": 4750,
+          "sha256": "33c0c9e24aa90846aaf9522975af1c7c924138891fe50d85d0a6e32cad204d10"
+        },
+        "normal": {
+          "file": "metal_normal.webp",
+          "size": [
+            512,
+            512
+          ],
+          "channels": 3,
+          "bytes": 107806,
+          "sha256": "344fad2331ca584ebc78fd63b017dc2b14b4bc8f04db27076b110101ce7f9418"
+        },
+        "orm": {
+          "file": "metal_orm.webp",
+          "size": [
+            512,
+            512
+          ],
+          "channels": 3,
+          "bytes": 45498,
+          "sha256": "2007cf77b61baaf512e0a073eb9f19119f3bf16803e65e588814c6abf535c577"
+        }
+      }
+    }
+  },
+  "skyEnvironment": {
+    "hdr": {
+      "file": "sky_equirect.hdr",
+      "size": [
+        1024,
+        512
+      ],
+      "aspectRatio": 2.0,
+      "bytes": 1205952,
+      "sha256": "bb9e018e1942aff140a1e92d7c8ac966a29901c8ba4df6c2ca32515773299244",
+      "peakLinearRadiance": 6.8336,
+      "zenithUniqueColors": 1,
+      "nadirUniqueColors": 1,
+      "zenithAzimuthStd": 2e-06,
+      "nadirAzimuthStd": 1e-06
+    },
+    "ldrPreview": {
+      "file": "sky_equirect.webp",
+      "size": [
+        1024,
+        512
+      ],
+      "channels": 3,
+      "bytes": 32256,
+      "sha256": "6368aacef93c47ad993679eb03bcb93dcb2a501bb42cac83a88e351332a76a21"
+    },
+    "audit": {
+      "rawBoundarySeamRmseU8": 50.362,
+      "postBoundarySeamRmseU8": 0.0,
+      "boostedHighlightTexels": 24897
+    }
+  },
+  "legacyAiCourtyardSync": {
+    "ground": {
+      "file": "ground.webp",
+      "size": [
+        1024,
+        1024
+      ],
+      "channels": 3,
+      "bytes": 71116,
+      "sha256": "10319e4b2f4572dd14d40e55bb46036e84c6f121a9cdba32748755281c4c9e6c"
+    },
+    "wall": {
+      "file": "wall.webp",
+      "size": [
+        1024,
+        1024
+      ],
+      "channels": 3,
+      "bytes": 94384,
+      "sha256": "03aa7d05431ff13e49fd48c1eff371f8ca0589aa14074214aa11efb94244cbb2"
+    }
+  }
+}
