@@ -49,8 +49,8 @@ function palm(id: string, center: Point, radii: Point, color: number, support = 
 }
 
 function hands(): WeaponPart[] {
-  // High-contrast two-tone Coyote-Tan & Olive-Drab Mechanix/Oakley tactical gloves + carbon knuckle shells + ripstop BDU cuffs
-  const glove = 0x967c5c, palmPad = 0x6e5942, knuckle = 0x252b31, edge = 0x383f46, sleeve = 0x4e5953;
+  // High-contrast two-tone Coyote-Tan Mechanix/Oakley tactical gloves + carbon knuckle shells + dark charcoal combat-shirt cuffs
+  const glove = 0xa88a62, palmPad = 0x7b6346, knuckle = 0x171b20, edge = 0x1b2026, sleeve = 0x2c333a;
   const supportRadii = [.052, .049, .047, .047, .046, .045, .043, .036, .027];
   const triggerRadii = [.056, .053, .050, .050, .049, .048, .046, .037, .029];
   // Palm first: the contact/projection contract checks its grip against the mag.
@@ -58,11 +58,12 @@ function hands(): WeaponPart[] {
     palm('support-palm', [-.033, -.069, -.446], [.027, .026, .050], palmPad, true),
     tube('support-sleeve', sleevePath([-.17, -.38, .02], [-.105, -.19, -.27], [-.05, -.09, -.41]), supportRadii, sleeve, true),
     tube('support-wrist', [[-.05, -.09, -.41], [-.036, -.071, -.442]], [.027, .025], edge, true),
-    { id: 'support-knuckle-armor', position: [-.056, -.058, -.448], size: [.011, .020, .060], color: knuckle, bevel: .0035, role: 'support' },
+    { id: 'support-knuckle-armor', position: [-.056, -.058, -.448], size: [.014, .024, .068], color: knuckle, bevel: .0045, role: 'support' },
+    { id: 'support-cuff-strap', position: [-.046, -.083, -.422], size: [.058, .016, .022], color: knuckle, bevel: .003, role: 'support' },
     palm('trigger-palm', [.036, -.099, -.19], [.025, .042, .033], palmPad),
     tube('trigger-sleeve', sleevePath([.18, -.35, .16], [.11, -.20, -.075], [.047, -.14, -.17]), triggerRadii, sleeve),
     tube('trigger-wrist', [[.047, -.14, -.17], [.036, -.11, -.19]], [.029, .026], edge),
-    { id: 'trigger-knuckle-armor', position: [.058, -.092, -.195], size: [.011, .036, .040], color: knuckle, bevel: .0035 },
+    { id: 'trigger-knuckle-armor', position: [.058, -.092, -.195], size: [.014, .040, .046], color: knuckle, bevel: .0045 },
   ];
   for (let i = 0; i < 4; i++) {
     const z = -.412 - i * .021;
@@ -90,28 +91,32 @@ function tacticalAttachments(): WeaponPart[] {
   for (let s = 0; s < 4; s++) {
     const sz = -.425 - s * .038;
     slots.push(
-      { id: `rx24-mlok-slot-r-${s}`, position: [.0245, .003, sz], size: [.0035, .009, .024], color: 0x15191d, bevel: .001 },
-      { id: `rx24-mlok-rib-r-${s}`, position: [.024, .014, sz], size: [.004, .0045, .028], color: 0x7a8794, bevel: .001 },
+      { id: `rx24-mlok-slot-r-${s}`, position: [.025, .003, sz], size: [.0045, .011, .026], color: 0x0c1014, bevel: .001 },
+      { id: `rx24-mlok-rib-r-${s}`, position: [.0245, .015, sz], size: [.0045, .005, .029], color: 0x909eab, bevel: .001 },
     );
   }
   for (let r = 0; r < 6; r++) {
-    slots.push({ id: `rx24-picatinny-tooth-${r}`, position: [0, .027, -.382 - r * .026], size: [.024, .0045, .012], color: 0x768390, bevel: .001 });
+    slots.push({ id: `rx24-picatinny-tooth-${r}`, position: [0, .027, -.382 - r * .026], size: [.024, .0048, .012], color: 0x8795a3, bevel: .001 });
   }
   return [
-    // FDE Tan Anodized EXPS3 Holographic Reflex Sight + coated optical lens + crimson ring-and-dot reticle
-    { id: 'rx24-holo-clamp', position: [0, .031, -.326], size: [.035, .011, .064], color: 0x262d34, bevel: .0025 },
-    { id: 'rx24-holo-qd-lever', position: [-.020, .031, -.324], size: [.006, .009, .034], color: 0x8b98a4, bevel: .0015 },
-    { id: 'rx24-holo-battery', position: [.004, .039, -.356], size: [.044, .016, .022], color: 0x8d7658, bevel: .0055 },
-    { id: 'rx24-holo-pillar-l', position: [-.019, .054, -.322], size: [.0065, .036, .048], color: 0x9b8262, bevel: .0022 },
-    { id: 'rx24-holo-pillar-r', position: [.019, .054, -.322], size: [.0065, .036, .048], color: 0x9b8262, bevel: .0022 },
-    { id: 'rx24-holo-hood-top', position: [0, .073, -.322], size: [.043, .0075, .050], color: 0xa68c6a, bevel: .0025 },
-    { id: 'rx24-holo-inner-bezel', position: [0, .038, -.320], size: [.031, .0055, .042], color: 0x1c2228, bevel: .001 },
-    { id: 'rx24-holo-lens', position: [0, .054, -.322], size: [.030, .029, .0025], color: 0x4aa3ba },
-    { id: 'rx24-holo-reticle-dot', position: [0, .054, -.320], size: [.0024, .0024, .0015], color: 0xff4b26 },
-    { id: 'rx24-holo-reticle-tick-l', position: [-.0072, .054, -.320], size: [.0032, .0015, .0014], color: 0xff4b26 },
-    { id: 'rx24-holo-reticle-tick-r', position: [.0072, .054, -.320], size: [.0032, .0015, .0014], color: 0xff4b26 },
-    { id: 'rx24-holo-reticle-tick-u', position: [0, .061, -.320], size: [.0015, .0032, .0014], color: 0xff4b26 },
-    { id: 'rx24-holo-reticle-tick-d', position: [0, .047, -.320], size: [.0015, .0032, .0014], color: 0xff4b26 },
+    // FDE Tan Anodized EXPS3 Holographic Reflex Sight + coated cyan optical lens + glowing crimson ring-and-dot reticle
+    { id: 'rx24-holo-clamp', position: [0, .031, -.326], size: [.038, .011, .064], color: 0x22282f, bevel: .0025 },
+    { id: 'rx24-holo-qd-lever', position: [-.022, .031, -.324], size: [.006, .009, .034], color: 0x96a4b0, bevel: .0015 },
+    { id: 'rx24-holo-battery', position: [.004, .039, -.358], size: [.046, .016, .022], color: 0x8d7658, bevel: .0055 },
+    { id: 'rx24-holo-pillar-l', position: [-.021, .056, -.322], size: [.0062, .039, .046], color: 0x9b8262, bevel: .0022 },
+    { id: 'rx24-holo-pillar-r', position: [.021, .056, -.322], size: [.0062, .039, .046], color: 0x9b8262, bevel: .0022 },
+    { id: 'rx24-holo-hood-top', position: [0, .077, -.322], size: [.047, .0075, .048], color: 0xa68c6a, bevel: .0025 },
+    { id: 'rx24-holo-inner-bezel', position: [0, .038, -.320], size: [.036, .0055, .040], color: 0x191f25, bevel: .001 },
+    { id: 'rx24-holo-lens', position: [0, .056, -.322], size: [.036, .033, .0022], color: 0x28d6f0 },
+    { id: 'rx24-holo-reticle-dot', position: [0, .056, -.319], size: [.0032, .0032, .0016], color: 0xff2211 },
+    { id: 'rx24-holo-reticle-tick-l', position: [-.0086, .056, -.319], size: [.0048, .0018, .0014], color: 0xff2211 },
+    { id: 'rx24-holo-reticle-tick-r', position: [.0086, .056, -.319], size: [.0048, .0018, .0014], color: 0xff2211 },
+    { id: 'rx24-holo-reticle-tick-u', position: [0, .0646, -.319], size: [.0018, .0048, .0014], color: 0xff2211 },
+    { id: 'rx24-holo-reticle-tick-d', position: [0, .0474, -.319], size: [.0018, .0048, .0014], color: 0xff2211 },
+    { id: 'rx24-holo-reticle-arc-ul', position: [-.0062, .0622, -.319], size: [.0022, .0022, .0014], color: 0xff3b1f },
+    { id: 'rx24-holo-reticle-arc-ur', position: [.0062, .0622, -.319], size: [.0022, .0022, .0014], color: 0xff3b1f },
+    { id: 'rx24-holo-reticle-arc-dl', position: [-.0062, .0498, -.319], size: [.0022, .0022, .0014], color: 0xff3b1f },
+    { id: 'rx24-holo-reticle-arc-dr', position: [.0062, .0498, -.319], size: [.0022, .0022, .0014], color: 0xff3b1f },
 
     // Forward FDE Tan AN/PEQ-15 Tactical Laser Module + Illuminator Bezel + Machined M-LOK Slots
     { id: 'rx24-peq-body', position: [.022, .024, -.482], size: [.028, .020, .072], color: 0xa38965, bevel: .0035 },

@@ -96,20 +96,21 @@ export class CourtyardPbrPack {
       brickOrm.channel = 0;
       metalOrm.channel = 0;
 
-      // 1. Tactical precast concrete paver floor normal + ORM AO + anisotropic crispness
+      // 1. Tactical precast limestone-concrete paver floor normal + balanced ORM AO + sunlit Mediterranean warmth
       const floor = targets.floor;
       if (floor.map) {
         floor.map.anisotropy = aniso;
         floor.map.needsUpdate = true;
       }
+      floor.color.setHex(0xfff8ee);
+      floor.bumpMap = null;
       floor.normalMap = groundNormal;
-      floor.normalScale.set(1.75, 1.75);
+      floor.normalScale.set(2.15, 2.15);
       floor.aoMap = groundOrm;
-      floor.aoMapIntensity = 0.85;
-      if (!floor.roughnessMap) {
-        floor.roughnessMap = groundOrm;
-        floor.roughness = 1.0;
-      }
+      floor.aoMapIntensity = 0.42;
+      floor.roughnessMap = groundOrm;
+      floor.roughness = 0.90;
+      floor.envMapIntensity = 0.85;
       floor.needsUpdate = true;
 
       // 2. All 10 courtyard walls & cover blocks (4m physical world-space cotangent normal + ORM)
@@ -140,15 +141,16 @@ export class CourtyardPbrPack {
           if (!(mat instanceof THREE.MeshStandardMaterial)) return;
           if (mat.userData.weaponSurface === 'gunmetal') {
             mat.normalMap = metalNormal;
-            mat.normalScale.set(0.95, 0.95);
+            mat.normalScale.set(1.05, 1.05);
             mat.roughnessMap = metalOrm;
-            mat.roughness = 0.84;
-            mat.envMapIntensity = 1.85;
+            mat.roughness = 0.62;
+            mat.metalness = 0.90;
+            mat.envMapIntensity = 2.25;
             mat.needsUpdate = true;
           } else if (mat.userData.weaponSurface === 'anodized') {
             mat.normalMap = metalNormal;
-            mat.normalScale.set(0.65, 0.65);
-            mat.envMapIntensity = 1.45;
+            mat.normalScale.set(0.75, 0.75);
+            mat.envMapIntensity = 1.65;
             mat.needsUpdate = true;
           }
         });

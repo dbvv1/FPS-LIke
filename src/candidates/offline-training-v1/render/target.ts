@@ -228,92 +228,96 @@ export function buildTacticalOperatorGeometry(friendly: boolean): THREE.BufferGe
     cyl.dispose();
   };
 
-  // Authentic military PBR palette: grounded Ranger-Sage/Coyote vs Charcoal-Slate/Umber + subtle IFF brassards
+  // Authentic military PBR palette: grounded dark Ranger-Olive/Coyote vs Charcoal-Slate/Umber + subtle IFF brassards
   const bdu: PartMat = friendly
-    ? { color: 0x48534a, rough: 0.87, metal: 0.02, ao: 0.90 }
-    : { color: 0x2e333b, rough: 0.87, metal: 0.02, ao: 0.90 };
+    ? { color: 0x363f39, rough: 0.88, metal: 0.02, ao: 0.88 }
+    : { color: 0x242830, rough: 0.88, metal: 0.02, ao: 0.88 };
   const carrier: PartMat = friendly
-    ? { color: 0x867459, rough: 0.64, metal: 0.05, ao: 0.95 }
-    : { color: 0x6d4738, rough: 0.64, metal: 0.05, ao: 0.95 };
+    ? { color: 0x675844, rough: 0.68, metal: 0.05, ao: 0.94 }
+    : { color: 0x52362b, rough: 0.68, metal: 0.05, ao: 0.94 };
   const pouch: PartMat = friendly
-    ? { color: 0x716048, rough: 0.70, metal: 0.04, ao: 0.92 }
-    : { color: 0x56382c, rough: 0.70, metal: 0.04, ao: 0.92 };
+    ? { color: 0x4e4234, rough: 0.74, metal: 0.04, ao: 0.90 }
+    : { color: 0x3c271f, rough: 0.74, metal: 0.04, ao: 0.90 };
   const helmetMat: PartMat = friendly
-    ? { color: 0x56604e, rough: 0.45, metal: 0.08, ao: 0.98 }
-    : { color: 0x393e45, rough: 0.45, metal: 0.10, ao: 0.98 };
+    ? { color: 0x454e42, rough: 0.44, metal: 0.10, ao: 0.98 }
+    : { color: 0x2f343b, rough: 0.44, metal: 0.12, ao: 0.98 };
   const iffPatch: PartMat = friendly
-    ? { color: 0x3eb0a5, rough: 0.54, metal: 0.06, ao: 0.98 }
-    : { color: 0xd4623b, rough: 0.54, metal: 0.06, ao: 0.98 };
-  const balaclava: PartMat = { color: 0x23272c, rough: 0.90, metal: 0.02, ao: 0.88 };
-  const visorMat: PartMat = { color: 0x1b6298, rough: 0.07, metal: 0.74, ao: 1.0 };
-  const polymerDark: PartMat = { color: 0x20252b, rough: 0.42, metal: 0.18, ao: 0.92 };
-  const gloveMat: PartMat = { color: 0x856f54, rough: 0.78, metal: 0.03, ao: 0.92 };
-  const bootMat: PartMat = { color: 0x1c2024, rough: 0.56, metal: 0.10, ao: 0.84 };
-  const gunmetal: PartMat = { color: 0x4b5661, rough: 0.27, metal: 0.84, ao: 0.95 };
-  const gunSteel: PartMat = { color: 0x73808c, rough: 0.24, metal: 0.88, ao: 0.96 };
+    ? { color: 0x2b8c86, rough: 0.52, metal: 0.06, ao: 0.96 }
+    : { color: 0xb85234, rough: 0.52, metal: 0.06, ao: 0.96 };
+  const balaclava: PartMat = { color: 0x1d2126, rough: 0.90, metal: 0.02, ao: 0.86 };
+  const visorMat: PartMat = { color: 0x1fa6f2, rough: 0.04, metal: 0.92, ao: 1.0 };
+  const polymerDark: PartMat = { color: 0x181c22, rough: 0.40, metal: 0.22, ao: 0.92 };
+  const earCupCap: PartMat = { color: 0x655947, rough: 0.48, metal: 0.10, ao: 0.95 };
+  const gloveMat: PartMat = { color: 0x7a654a, rough: 0.78, metal: 0.03, ao: 0.92 };
+  const bootMat: PartMat = { color: 0x181b1f, rough: 0.54, metal: 0.12, ao: 0.84 };
+  const gunmetal: PartMat = { color: 0x4b5661, rough: 0.24, metal: 0.88, ao: 0.96 };
+  const gunSteel: PartMat = { color: 0x7b8996, rough: 0.20, metal: 0.92, ao: 0.98 };
 
   // 1. Boots, calves, molded knee pads, thighs & pelvis (y = 0.00 .. 0.96 m)
   for (const side of [-1, 1] as const) {
-    const hipX = side * 0.105;
-    const kneeX = side * 0.118, kneeZ = side < 0 ? -0.035 : 0.02;
+    const hipX = side * 0.102;
+    const kneeX = side * 0.116, kneeZ = side < 0 ? -0.038 : 0.022;
     const footX = side * 0.122, footZ = side < 0 ? -0.03 : 0.03;
-    // Combat boot sole + toe cap + ankle collar
-    emit(new THREE.BoxGeometry(0.105, 0.055, 0.24), bootMat, footX, 0.028, footZ - 0.035);
-    emit(new THREE.SphereGeometry(0.054, 12, 8), bootMat, footX, 0.048, footZ - 0.11, 0, 0, 0, 0.98, 0.65, 1.25);
-    emitLimb(footX, 0.05, footZ, kneeX, 0.48, kneeZ, 0.074, 0.058, bdu, 14);
-    emitLimb(footX, 0.04, footZ, footX, 0.17, footZ - 0.005, 0.064, 0.062, bootMat, 12);
-    // Molded hard-shell polymer knee pad + strap
-    emit(new THREE.SphereGeometry(0.068, 12, 10), polymerDark, kneeX, 0.49, kneeZ - 0.038, 0, 0, 0, 0.92, 1.08, 0.62);
-    emitLimb(kneeX, 0.48, kneeZ, hipX, 0.91, 0.0, 0.094, 0.076, bdu, 14);
+    // Combat boot lug sole + sculpted toe cap + ankle gaiter collar
+    emit(new THREE.CylinderGeometry(0.056, 0.062, 0.048, 12, 1), bootMat, footX, 0.024, footZ - 0.032, 0, 0, 0, 0.92, 1.0, 1.85);
+    emit(new THREE.SphereGeometry(0.054, 12, 8), bootMat, footX, 0.048, footZ - 0.108, 0, 0, 0, 0.96, 0.66, 1.25);
+    emitLimb(footX, 0.05, footZ, kneeX, 0.48, kneeZ, 0.072, 0.055, bdu, 14);
+    emitLimb(footX, 0.04, footZ, footX, 0.18, footZ - 0.004, 0.064, 0.060, bootMat, 12);
+    // Prominent contoured hard-shell polymer knee pad + retention strap
+    emit(new THREE.SphereGeometry(0.074, 14, 10), polymerDark, kneeX, 0.49, kneeZ - 0.042, 0, 0, 0, 0.96, 1.15, 0.65);
+    emit(new THREE.CylinderGeometry(0.077, 0.075, 0.028, 14, 1), polymerDark, kneeX, 0.49, kneeZ, 0, 0, 0, 1.0, 1.0, 0.95);
+    emitLimb(kneeX, 0.48, kneeZ, hipX, 0.91, 0.0, 0.095, 0.074, bdu, 14);
   }
-  // Drop-leg tactical holster on right thigh
-  emit(new THREE.BoxGeometry(0.048, 0.15, 0.095), polymerDark, 0.205, 0.72, -0.01);
-  // Pelvis & padded tactical battle belt with rear dump pouch
-  emit(new THREE.CylinderGeometry(0.175, 0.158, 0.16, 16, 1), bdu, 0, 0.91, 0.0, 0, 0, 0, 1.05, 1.0, 0.76);
-  emit(new THREE.CylinderGeometry(0.186, 0.184, 0.075, 16, 1), polymerDark, 0, 0.96, 0.0, 0, 0, 0, 1.06, 1.0, 0.78);
-  emit(new THREE.BoxGeometry(0.11, 0.13, 0.075), pouch, -0.08, 0.92, 0.145);
-  emit(new THREE.BoxGeometry(0.075, 0.11, 0.065), pouch, -0.185, 0.95, 0.02);
+  // Sculpted drop-leg tactical holster on right thigh
+  emit(new THREE.CylinderGeometry(0.036, 0.028, 0.15, 10, 1), polymerDark, 0.205, 0.72, -0.01, 0, 0, 0, 0.8, 1.0, 1.35);
+  // Anatomical pelvis & padded tactical battle belt with rear dump pouch
+  emit(new THREE.CylinderGeometry(0.170, 0.154, 0.16, 18, 1), bdu, 0, 0.91, 0.0, 0, 0, 0, 1.04, 1.0, 0.75);
+  emit(new THREE.CylinderGeometry(0.184, 0.180, 0.074, 18, 1), polymerDark, 0, 0.96, 0.0, 0, 0, 0, 1.06, 1.0, 0.78);
+  emit(new THREE.CylinderGeometry(0.052, 0.056, 0.125, 12, 1), pouch, -0.075, 0.92, 0.142, 0, 0, 0, 1.15, 1.0, 0.72);
+  emit(new THREE.CylinderGeometry(0.040, 0.042, 0.105, 12, 1), pouch, -0.182, 0.95, 0.02, 0, 0, 0, 0.9, 1.0, 0.88);
 
-  // 2. Anatomical ribcage/torso + Crye JPC Cordura 1000D Plate Carrier + MOLLE Pouches (y = 0.98 .. 1.44 m)
-  emit(new THREE.CylinderGeometry(0.195, 0.168, 0.44, 18, 1), bdu, 0, 1.20, 0.0, 0, 0, 0, 1.08, 1.0, 0.74);
-  // Front & rear beveled ballistic SAPI plate bags + cummerbund
-  emit(new THREE.CylinderGeometry(0.204, 0.186, 0.34, 16, 1), carrier, 0, 1.20, 0.0, 0, 0, 0, 1.04, 1.0, 0.78);
-  emit(new THREE.BoxGeometry(0.26, 0.31, 0.048), carrier, 0, 1.22, -0.142, -0.06, 0, 0);
-  emit(new THREE.BoxGeometry(0.25, 0.31, 0.048), carrier, 0, 1.22, 0.142, 0.05, 0, 0);
-  // Padded plate-carrier shoulder straps
+  // 2. Anatomical V-tapered ribcage/trapezius + contoured Crye JPC Plate Carrier + 3D Rounded Mag Pouches (y = 0.98 .. 1.44 m)
+  emit(new THREE.CylinderGeometry(0.202, 0.156, 0.44, 20, 1), bdu, 0, 1.20, 0.0, 0, 0, 0, 1.08, 1.0, 0.72);
+  // Sculpted trapezius / collarbone slope so shoulders taper organically into the neck (zero flat box shelf)
+  emit(new THREE.SphereGeometry(0.185, 18, 12), bdu, 0, 1.385, 0.0, 0, 0, 0, 1.26, 0.48, 0.76);
+  // Contoured beveled JPC ballistic plate carrier (tapered anatomical torso shell + curved SAPI chest/back plates)
+  emit(new THREE.CylinderGeometry(0.206, 0.178, 0.33, 20, 1), carrier, 0, 1.205, 0.0, 0, 0, 0, 1.04, 1.0, 0.78);
+  emit(new THREE.SphereGeometry(0.155, 16, 12), carrier, 0, 1.225, -0.095, -0.08, 0, 0, 0.92, 1.05, 0.46);
+  emit(new THREE.SphereGeometry(0.150, 16, 12), carrier, 0, 1.225, 0.095, 0.06, 0, 0, 0.90, 1.04, 0.44);
+  // Dark MOLLE cummerbund divider belt & contoured padded shoulder straps
+  emit(new THREE.CylinderGeometry(0.208, 0.192, 0.042, 18, 1), polymerDark, 0, 1.06, 0.0, 0, 0, 0, 1.05, 1.0, 0.80);
   for (const side of [-1, 1] as const) {
-    emit(new THREE.BoxGeometry(0.068, 0.045, 0.24), carrier, side * 0.115, 1.415, 0.0);
+    emit(new THREE.CylinderGeometry(0.036, 0.038, 0.22, 10, 1), carrier, side * 0.112, 1.405, 0.0, Math.PI * 0.5, 0, side * 0.14, 1.0, 1.0, 0.52);
   }
-  // 3x Front STANAG Magazine Pouches + Coyote pull tabs
+  // 3x Sculpted 3D STANAG Magazine Pouches with dark retention gaps & bungee pull tabs
   for (const px of [-0.086, 0.0, 0.086]) {
-    emit(new THREE.BoxGeometry(0.072, 0.135, 0.044), pouch, px, 1.135, -0.174, -0.05, 0, 0);
-    emit(new THREE.BoxGeometry(0.052, 0.022, 0.048), carrier, px, 1.208, -0.176, -0.05, 0, 0);
+    emit(new THREE.CylinderGeometry(0.036, 0.034, 0.132, 12, 1), pouch, px, 1.135, -0.170, -0.06, 0, 0, 1.06, 1.0, 0.62);
+    emit(new THREE.CylinderGeometry(0.028, 0.028, 0.024, 10, 1), polymerDark, px, 1.206, -0.172, -0.06, 0, 0, 1.15, 1.0, 0.72);
   }
-  // Upper chest admin Velcro panel + crisp Team IFF identification patch (front & back)
-  emit(new THREE.BoxGeometry(0.14, 0.062, 0.024), pouch, 0, 1.31, -0.166, -0.06, 0, 0);
-  emit(new THREE.BoxGeometry(0.088, 0.036, 0.028), iffPatch, 0, 1.312, -0.171, -0.06, 0, 0);
-  emit(new THREE.BoxGeometry(0.11, 0.046, 0.026), iffPatch, 0, 1.30, 0.168, 0.05, 0, 0);
+  // Upper chest admin panel + subtle Team IFF identification patch
+  emit(new THREE.CylinderGeometry(0.072, 0.076, 0.056, 12, 1), polymerDark, 0, 1.312, -0.152, -0.08, 0, 0, 1.0, 1.0, 0.28);
+  emit(new THREE.BoxGeometry(0.076, 0.030, 0.016), iffPatch, 0, 1.314, -0.172, -0.08, 0, 0);
+  emit(new THREE.BoxGeometry(0.092, 0.036, 0.016), iffPatch, 0, 1.305, 0.165, 0.06, 0, 0);
   // Left-shoulder PRC-152 tactical radio + whip antenna
-  emit(new THREE.BoxGeometry(0.052, 0.11, 0.038), polymerDark, -0.125, 1.34, -0.155);
-  emitLimb(-0.138, 1.39, -0.152, -0.152, 1.63, -0.12, 0.004, 0.006, polymerDark, 6);
+  emit(new THREE.CylinderGeometry(0.026, 0.026, 0.11, 10, 1), polymerDark, -0.125, 1.34, -0.152, 0, 0, 0, 1.0, 1.0, 0.72);
+  emitLimb(-0.138, 1.39, -0.150, -0.154, 1.64, -0.115, 0.004, 0.006, polymerDark, 6);
 
-  // 3. Rounded Deltoid Shoulders, Articulated Arms, Team Brassards & Gloves gripping Ready Carbine
+  // 3. Rounded Deltoid Shoulders, Articulated Arms, Sleek IFF Brassards & Gloves gripping Ready Carbine
   // Right arm (trigger arm)
-  emit(new THREE.SphereGeometry(0.086, 14, 10), bdu, 0.225, 1.365, 0.01, 0, 0, 0, 0.95, 1.08, 0.95);
-  emitLimb(0.228, 1.35, 0.01, 0.245, 1.12, -0.09, 0.062, 0.074, bdu, 14);
-  // Right upper-arm Team IFF tactical brassard band
-  emitLimb(0.233, 1.28, -0.02, 0.239, 1.21, -0.05, 0.071, 0.075, iffPatch, 14);
-  emit(new THREE.SphereGeometry(0.056, 10, 8), polymerDark, 0.252, 1.11, -0.082);
-  emitLimb(0.245, 1.12, -0.09, 0.085, 1.15, -0.27, 0.048, 0.058, bdu, 14);
-  emit(new THREE.SphereGeometry(0.048, 10, 8), gloveMat, 0.072, 1.15, -0.285, 0, 0, 0, 0.9, 0.85, 1.15);
+  emit(new THREE.SphereGeometry(0.088, 16, 12), bdu, 0.222, 1.362, 0.01, 0, 0, 0, 0.96, 1.08, 0.94);
+  emitLimb(0.226, 1.35, 0.01, 0.244, 1.12, -0.09, 0.060, 0.075, bdu, 14);
+  emitLimb(0.232, 1.275, -0.02, 0.237, 1.225, -0.045, 0.072, 0.075, iffPatch, 14);
+  emit(new THREE.SphereGeometry(0.056, 12, 8), polymerDark, 0.252, 1.11, -0.082);
+  emitLimb(0.244, 1.12, -0.09, 0.085, 1.15, -0.27, 0.046, 0.058, bdu, 14);
+  emit(new THREE.SphereGeometry(0.048, 12, 8), gloveMat, 0.072, 1.15, -0.285, 0, 0, 0, 0.9, 0.85, 1.15);
 
   // Left arm (support hand gripping forward M-LOK handguard)
-  emit(new THREE.SphereGeometry(0.086, 14, 10), bdu, -0.225, 1.365, 0.0, 0, 0, 0, 0.95, 1.08, 0.95);
-  emitLimb(-0.228, 1.35, 0.0, -0.21, 1.13, -0.16, 0.062, 0.074, bdu, 14);
-  emitLimb(-0.222, 1.28, -0.05, -0.216, 1.21, -0.10, 0.071, 0.075, iffPatch, 14);
-  emit(new THREE.SphereGeometry(0.056, 10, 8), polymerDark, -0.215, 1.12, -0.155);
-  emitLimb(-0.21, 1.13, -0.16, -0.025, 1.18, -0.44, 0.048, 0.058, bdu, 14);
-  emit(new THREE.SphereGeometry(0.048, 10, 8), gloveMat, -0.015, 1.185, -0.455, 0, 0, 0, 0.95, 0.85, 1.18);
+  emit(new THREE.SphereGeometry(0.088, 16, 12), bdu, -0.222, 1.362, 0.0, 0, 0, 0, 0.96, 1.08, 0.94);
+  emitLimb(-0.226, 1.35, 0.0, -0.21, 1.13, -0.16, 0.060, 0.075, bdu, 14);
+  emitLimb(-0.221, 1.275, -0.05, -0.217, 1.225, -0.09, 0.072, 0.075, iffPatch, 14);
+  emit(new THREE.SphereGeometry(0.056, 12, 8), polymerDark, -0.215, 1.12, -0.155);
+  emitLimb(-0.21, 1.13, -0.16, -0.025, 1.18, -0.44, 0.046, 0.058, bdu, 14);
+  emit(new THREE.SphereGeometry(0.048, 12, 8), gloveMat, -0.015, 1.185, -0.455, 0, 0, 0, 0.95, 0.85, 1.18);
 
   // 4. Held 3D Tactical RX-24 / M4 Carbine (angled naturally across chest toward -Z)
   const gunYaw = 0.16;
@@ -325,36 +329,41 @@ export function buildTacticalOperatorGeometry(friendly: boolean): THREE.BufferGe
   emit(new THREE.BoxGeometry(0.032, 0.135, 0.062), polymerDark, 0.034, 1.09, -0.36, 0.22, gunYaw, 0);
   emit(new THREE.BoxGeometry(0.038, 0.044, 0.056), carrier, 0.038, 1.255, -0.34, 0, gunYaw, 0);
 
-  // 5. Neck, Balaclava Head, Panoramic Ballistic Goggles & Ops-Core FAST High-Cut Helmet (y = 1.43 .. 1.74 m)
-  emit(new THREE.CylinderGeometry(0.066, 0.078, 0.10, 14, 1), balaclava, 0, 1.46, -0.01);
-  emit(new THREE.SphereGeometry(0.112, 18, 14), balaclava, 0, 1.565, -0.015, 0, 0, 0, 0.94, 1.06, 1.02);
-  // Curved wrap-around polycarbonate ballistic goggles + rubber frame
+  // 5. Neck, Balaclava Head, Panoramic Reflective Ballistic Goggles & Ops-Core FAST High-Cut Helmet (y = 1.43 .. 1.75 m)
+  emit(new THREE.CylinderGeometry(0.064, 0.078, 0.10, 14, 1), balaclava, 0, 1.46, -0.01);
+  emit(new THREE.SphereGeometry(0.110, 18, 14), balaclava, 0, 1.565, -0.015, 0, 0, 0, 0.94, 1.06, 1.02);
+  // Prominent curved wrap-around cobalt-cyan polycarbonate ballistic goggles + dark rubber frame
   emit(
-    new THREE.CylinderGeometry(0.114, 0.114, 0.062, 18, 1, false, Math.PI * 0.68, Math.PI * 0.64),
+    new THREE.CylinderGeometry(0.118, 0.116, 0.070, 20, 1, false, Math.PI * 0.64, Math.PI * 0.72),
     polymerDark,
-    0, 1.572, -0.016,
-  );
-  emit(
-    new THREE.CylinderGeometry(0.118, 0.118, 0.048, 18, 1, false, Math.PI * 0.71, Math.PI * 0.58),
-    visorMat,
     0, 1.572, -0.018,
   );
-  // Ops-Core FAST High-Cut Ballistic Helmet shell + front rim + NVG mount + ARC rails + counterweight + ComTac ear-pro
   emit(
-    new THREE.SphereGeometry(0.132, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
-    helmetMat,
-    0, 1.588, -0.012,
-    -0.08, 0, 0,
-    0.96, 1.04, 1.06,
+    new THREE.CylinderGeometry(0.123, 0.122, 0.054, 20, 1, false, Math.PI * 0.67, Math.PI * 0.66),
+    visorMat,
+    0, 1.572, -0.020,
   );
-  emit(new THREE.BoxGeometry(0.048, 0.046, 0.022), polymerDark, 0, 1.642, -0.142, -0.18, 0, 0);
-  emit(new THREE.BoxGeometry(0.078, 0.048, 0.032), pouch, 0, 1.615, 0.126, 0.14, 0, 0);
+  // Ops-Core FAST High-Cut Ballistic Helmet shell + brow lip + NVG shroud + ARC rails + counterweight + Peltor ComTac ear-pro
+  emit(
+    new THREE.SphereGeometry(0.136, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    helmetMat,
+    0, 1.592, -0.010,
+    -0.09, 0, 0,
+    0.98, 1.03, 1.08,
+  );
+  // Sculpted front brow brim & dark NVG shroud mount
+  emit(new THREE.CylinderGeometry(0.139, 0.134, 0.022, 20, 1, false, Math.PI * 0.68, Math.PI * 0.64), helmetMat, 0, 1.612, -0.024, -0.12, 0, 0);
+  emit(new THREE.CylinderGeometry(0.028, 0.032, 0.048, 8, 1), polymerDark, 0, 1.648, -0.148, -0.22, 0, 0, 1.0, 1.0, 0.55);
+  emit(new THREE.CylinderGeometry(0.044, 0.046, 0.050, 10, 1), pouch, 0, 1.615, 0.130, 0.14, 0, 0, 1.1, 1.0, 0.65);
   for (const side of [-1, 1] as const) {
-    // ARC side accessory rail + flashlight/strobe pod
-    emit(new THREE.BoxGeometry(0.018, 0.024, 0.115), polymerDark, side * 0.124, 1.615, -0.02, -0.08, 0, 0);
-    // Peltor ComTac active hearing protection ear-cups
-    emit(new THREE.SphereGeometry(0.044, 12, 10), polymerDark, side * 0.116, 1.562, -0.005, 0, 0, 0, 0.55, 1.15, 0.92);
+    // ARC side accessory rail + flashlight pod
+    emit(new THREE.CylinderGeometry(0.014, 0.014, 0.115, 8, 1), polymerDark, side * 0.128, 1.618, -0.02, Math.PI * 0.5 - 0.08, 0, 0, 0.75, 1.0, 1.0);
+    // Prominent Peltor ComTac active hearing-protection ear-cups (dark cushion + coyote outer shell)
+    emit(new THREE.SphereGeometry(0.048, 14, 10), polymerDark, side * 0.118, 1.560, -0.005, 0, 0, 0, 0.52, 1.18, 0.96);
+    emit(new THREE.SphereGeometry(0.038, 12, 10), earCupCap, side * 0.132, 1.560, -0.005, 0, 0, 0, 0.42, 1.04, 0.82);
   }
+  // Tactical boom microphone from left ComTac cup
+  emitLimb(-0.126, 1.536, -0.018, -0.042, 1.512, -0.118, 0.006, 0.007, polymerDark, 6);
 
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.Float32BufferAttribute(posOut, 3));

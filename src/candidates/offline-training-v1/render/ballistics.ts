@@ -118,41 +118,43 @@ export function createVolumetricSmokeMaterial(densityScale = 1.12): THREE.Shader
         float creviceAO = pow(smoothstep(0.16, 0.88, billow), 1.45);
 
         float ndv = clamp(dot(normalize(vViewNormal), normalize(vViewDir)), 0.0, 1.0);
-        // Sculpted solid-core cumulus smoke: noise feathers ONLY the outer grazing rim (ndv < 0.48),
-        // mathematically preventing interior holes or hollow loops while preserving soft wispy edges.
-        float rimZone = 1.0 - smoothstep(0.16, 0.50, ndv);
-        float edgeNoise = (worldPuff - 0.5) * 0.55 + (fineWisp - 0.5) * 0.25;
-        float wispMask = smoothstep(0.06, 0.44, ndv + edgeNoise * 0.34 * rimZone);
-        if (wispMask < 0.04) discard;
-        float centerFill = smoothstep(0.08, 0.42, ndv);
-        float density = clamp(0.74 + 0.42 * billow, 0.48, 1.32) * uDensity;
-        float opticalDepth = (0.58 + 0.42 * pow(ndv, 0.85)) * density * wispMask;
-        float beerLambert = 1.0 - exp(-3.45 * opticalDepth);
-        float wispEdge = mix(wispMask * beerLambert, 1.0, centerFill * 0.72);
-        float groundSoft = smoothstep(0.02, 0.34, vWorldPos.y);
+        // Multi-octave FBM-eroded cumulus silhouette: soft feathery outer vapor with solid sight-blocking core
+        float rimZone = 1.0 - smoothstep(0.10, 0.58, ndv);
+        float edgeNoise = (worldPuff - 0.5) * 0.68 + (fineWisp - 0.5) * 0.34;
+        float wispMask = smoothstep(0.05, 0.52, pow(ndv, 1.12) + edgeNoise * 0.42 * rimZone);
+        if (wispMask < 0.025) discard;
+        float centerFill = smoothstep(0.16, 0.54, ndv);
+        float density = clamp(0.76 + 0.44 * billow, 0.48, 1.34) * uDensity;
+        float opticalDepth = (0.52 + 0.48 * pow(ndv, 0.92)) * density * wispMask;
+        float beerLambert = 1.0 - exp(-3.25 * opticalDepth);
+        float wispEdge = mix(wispMask * beerLambert, 1.0, centerFill * 0.68);
+        float groundSoft = smoothstep(0.01, 0.40, vWorldPos.y);
         float nearCameraSoft = smoothstep(0.16, 0.58, vViewDist);
 
-        vec3 sunDir = normalize(vec3(0.48, 0.80, -0.36));
-        vec3 billowNormal = normalize(normalize(vWorldNormal) - grad * 0.78);
+        // Align directional solar scattering with courtyard sun (18, 21, 16)
+        vec3 sunDir = normalize(vec3(0.5633, 0.6572, 0.5007));
+        vec3 billowNormal = normalize(normalize(vWorldNormal) - grad * 0.84);
         float lobeSun = clamp(dot(billowNormal, sunDir) * 0.5 + 0.5, 0.0, 1.0);
+        float forwardScatter = pow(clamp(dot(-normalize(vViewDir), sunDir), 0.0, 1.0), 4.0) * rimZone * 0.28;
         float skyHemi = clamp(billowNormal.y * 0.56 + 0.46, 0.0, 1.0);
         float puffCrest = smoothstep(0.22, 0.84, billow);
-        float verticalShade = smoothstep(0.12, 1.55, vWorldPos.y);
+        float verticalShade = smoothstep(0.10, 1.65, vWorldPos.y);
         float lightMix = clamp(
-          lobeSun * 0.38 + skyHemi * 0.28 + puffCrest * 0.26 + verticalShade * 0.14 - (1.0 - creviceAO) * 0.24,
+          lobeSun * 0.40 + skyHemi * 0.26 + puffCrest * 0.24 + verticalShade * 0.14 - (1.0 - creviceAO) * 0.22,
           0.0,
           1.0
         );
 
-        vec3 deepCrevice = mix(uShade * 0.90, uTint * 0.52, 0.26);
-        vec3 midBody = mix(uShade * 1.18, uTint * 0.92, smoothstep(0.16, 0.72, lightMix));
-        vec3 crown = min(vec3(0.96, 0.96, 0.94), uTint * 1.08);
+        vec3 deepCrevice = mix(uShade * 0.92, uTint * 0.54, 0.28);
+        vec3 midBody = mix(uShade * 1.18, uTint * 0.94, smoothstep(0.14, 0.72, lightMix));
+        vec3 crown = min(vec3(0.98, 0.96, 0.92), uTint * 1.08 + vec3(0.10, 0.08, 0.04));
         vec3 col = mix(deepCrevice, midBody, smoothstep(0.08, 0.52, lightMix));
-        col = mix(col, crown, smoothstep(0.58, 0.90, lightMix) * smoothstep(0.38, 0.82, lobeSun));
+        col = mix(col, crown, smoothstep(0.54, 0.88, lightMix) * smoothstep(0.34, 0.80, lobeSun));
+        col += vec3(1.0, 0.90, 0.72) * forwardScatter;
         float depthHaze = smoothstep(3.5, 16.0, vViewDist);
-        col = mix(col, mix(uShade * 1.15, uTint * 0.86, 0.55), depthHaze * 0.34);
+        col = mix(col, mix(uShade * 1.15, uTint * 0.88, 0.55), depthHaze * 0.30);
 
-        float alpha = clamp(uOpacity * wispEdge * groundSoft * nearCameraSoft, 0.0, 0.98);
+        float alpha = clamp(uOpacity * wispEdge * groundSoft * nearCameraSoft, 0.0, 0.97);
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -268,6 +270,86 @@ function createHologramPillarMaterial(): THREE.ShaderMaterial {
   });
 }
 
+function createMuzzleBurstMaterial(axialJet: boolean): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthTest: true,
+    depthWrite: false,
+    toneMapped: false,
+    uniforms: {
+      uFlash: { value: 1.0 },
+      uSeed: { value: 0.0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: axialJet
+      ? `
+      uniform float uFlash;
+      uniform float uSeed;
+      varying vec2 vUv;
+      void main() {
+        // Longitudinal barrel-jet plume shooting out of muzzle brake along +U (0..1)
+        float along = clamp(vUv.x, 0.0, 1.0);
+        float across = (vUv.y - 0.5) * 2.0;
+        float widthEnv = mix(0.16, 0.58, pow(along, 0.55)) * (1.0 - smoothstep(0.55, 1.0, along));
+        float d = abs(across) / max(widthEnv, 0.025);
+        float jetCore = exp(-d * d * 3.4) * (1.0 - smoothstep(0.72, 1.0, along));
+        float sideLobe = exp(-pow(abs(across) - 0.36 * sin(along * 3.14159), 2.0) * 26.0) * sin(along * 3.14159) * 0.55;
+        float hot = exp(-along * 4.5) * exp(-d * d * 5.2);
+        float intensity = (jetCore + sideLobe) * uFlash;
+        if (intensity < 0.008) discard;
+        vec3 col = vec3(4.6, 3.8, 2.3) * hot + vec3(3.1, 1.28, 0.22) * jetCore + vec3(2.2, 0.62, 0.08) * sideLobe;
+        gl_FragColor = vec4(col * uFlash, clamp(intensity, 0.0, 1.0));
+      }
+    `
+      : `
+      uniform float uFlash;
+      uniform float uSeed;
+      varying vec2 vUv;
+      float hash12(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+      }
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        if (r > 0.98) discard;
+        float ang = atan(p.y, p.x) + uSeed;
+
+        // 6 tapered supersonic muzzle brake gas fins + 4 secondary prongs (zero flat yellow disc!)
+        float fin6 = pow(abs(cos(ang * 3.0)), 9.0) * exp(-r * 2.45);
+        float fin4 = pow(abs(sin(ang * 2.0 + 0.55)), 13.0) * exp(-r * 3.10) * 0.72;
+        float core = exp(-r * 10.5);
+        float corona = exp(-r * 4.2) * 0.42;
+
+        // Radial spark streaks
+        float sector = floor((ang + 3.14159) / 0.19635);
+        float spRand = hash12(vec2(sector, floor(uSeed * 10.0)));
+        float sparkPos = 0.28 + spRand * 0.56;
+        float spark = step(0.62, spRand) * exp(-abs(r - sparkPos) * 34.0) * pow(abs(cos(ang * 16.0)), 18.0) * 1.35;
+
+        float edgeFade = 1.0 - smoothstep(0.72, 0.98, r);
+        float mask = (core * 1.4 + fin6 * 1.35 + fin4 + corona + spark) * edgeFade * uFlash;
+        if (mask < 0.008) discard;
+
+        vec3 col = vec3(5.2, 4.4, 2.9) * core
+                 + vec3(3.4, 1.45, 0.26) * (fin6 + fin4)
+                 + vec3(2.1, 0.72, 0.12) * corona
+                 + vec3(4.4, 2.6, 0.95) * spark;
+        gl_FragColor = vec4(col * uFlash, clamp(mask, 0.0, 1.0));
+      }
+    `,
+  });
+}
+
 export class BallisticVfx {
   readonly muzzleStar = new THREE.Group();
   readonly tracers: THREE.InstancedMesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
@@ -276,8 +358,8 @@ export class BallisticVfx {
   readonly shells: THREE.InstancedMesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
   readonly beaconHologram = new THREE.Group();
 
-  private readonly muzzleFinA: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
-  private readonly muzzleFinB: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private readonly muzzleRadialMat: THREE.ShaderMaterial;
+  private readonly muzzleJetMat: THREE.ShaderMaterial;
   private readonly beaconPillar: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
   private readonly beaconRing: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
   private readonly beaconPylon: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshStandardMaterial>;
@@ -296,27 +378,36 @@ export class BallisticVfx {
     trackGeometry: (g: THREE.BufferGeometry) => void,
     trackMaterial: (m: THREE.Material) => void,
   ) {
-    // 1. First-person multi-lobe star muzzle flash (attached by View to weapon group)
+    // 1. First-person 3D volumetric multi-fin plasma/spark muzzle burst (radial starburst + crossed barrel jets)
     this.muzzleStar.userData.lightingCue = true;
     this.muzzleStar.visible = false;
-    const finMat = new THREE.MeshBasicMaterial({ color: 0xffc068, side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true, opacity: 0.76 });
-    finMat.toneMapped = false;
-    const diamond = (rx: number, ry: number) => {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute([-rx,0,0, 0,-ry,0, rx,0,0, -rx,0,0, rx,0,0, 0,ry,0], 3));
-      g.computeVertexNormals();
-      return g;
-    };
-    this.muzzleFinA = new THREE.Mesh(diamond(0.056, 0.010), finMat);
-    this.muzzleFinB = new THREE.Mesh(diamond(0.010, 0.056), finMat);
-    this.muzzleFinA.rotation.z = Math.PI * 0.25;
-    this.muzzleFinB.rotation.z = Math.PI * 0.25;
-    this.muzzleFinA.userData.noShadow = true;
-    this.muzzleFinB.userData.noShadow = true;
-    this.muzzleStar.add(this.muzzleFinA, this.muzzleFinB);
-    trackGeometry(this.muzzleFinA.geometry);
-    trackGeometry(this.muzzleFinB.geometry);
-    trackMaterial(finMat);
+    this.muzzleRadialMat = createMuzzleBurstMaterial(false);
+    this.muzzleJetMat = createMuzzleBurstMaterial(true);
+
+    const radialGeo = new THREE.PlaneGeometry(0.26, 0.26);
+    const radialDisc = new THREE.Mesh(radialGeo, this.muzzleRadialMat);
+    radialDisc.position.set(0, 0, -0.015);
+    radialDisc.renderOrder = 12;
+    radialDisc.userData.noShadow = true;
+
+    const jetGeo = new THREE.PlaneGeometry(0.24, 0.16);
+    // Shift plane so U=0 starts at flash hider exit (z=0) and U=1 shoots forward along -Z
+    jetGeo.rotateY(Math.PI * 0.5);
+    jetGeo.translate(0, 0, -0.12);
+    const jetA = new THREE.Mesh(jetGeo, this.muzzleJetMat);
+    const jetB = new THREE.Mesh(jetGeo, this.muzzleJetMat);
+    jetA.rotation.z = Math.PI * 0.22;
+    jetB.rotation.z = -Math.PI * 0.28;
+    jetA.renderOrder = 11;
+    jetB.renderOrder = 11;
+    jetA.userData.noShadow = true;
+    jetB.userData.noShadow = true;
+
+    this.muzzleStar.add(radialDisc, jetA, jetB);
+    trackGeometry(radialGeo);
+    trackGeometry(jetGeo);
+    trackMaterial(this.muzzleRadialMat);
+    trackMaterial(this.muzzleJetMat);
 
     // 2. Pooled high-velocity ballistic tracers (1 single InstancedMesh draw when active)
     const tracerGeo = new THREE.BoxGeometry(0.009, 0.009, 1.0);
@@ -463,8 +554,13 @@ export class BallisticVfx {
     this.muzzleStar.position.set(muzzle[0], muzzle[1], muzzle[2]);
     this.muzzleStar.visible = flash > 0.01;
     if (this.muzzleStar.visible) {
-      this.muzzleStar.rotation.z = shotCount * 1.13;
-      this.muzzleStar.scale.setScalar(0.48 + flash * 0.54);
+      const intensity = Math.min(1.35, 0.45 + flash * 0.90);
+      this.muzzleRadialMat.uniforms['uFlash']!.value = intensity;
+      this.muzzleRadialMat.uniforms['uSeed']!.value = shotCount * 1.37;
+      this.muzzleJetMat.uniforms['uFlash']!.value = intensity;
+      this.muzzleJetMat.uniforms['uSeed']!.value = shotCount * 1.37;
+      this.muzzleStar.rotation.z = shotCount * 0.91;
+      this.muzzleStar.scale.setScalar(0.72 + flash * 0.52);
     }
   }
 

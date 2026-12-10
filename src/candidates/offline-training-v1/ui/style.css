@@ -155,3 +155,10 @@
 .beacon-tag b{color:#ffbe5c;font-size:11px}
 .beacon-tag.urgent{border-color:#ff6e52;background:rgba(34,12,12,.92);color:#ffe4dc}
 .beacon-tag.urgent b{color:#ff7256}
+#aim-settings:not([open])>:not(summary){display:none!important}
+.field select{appearance:none;-webkit-appearance:none;padding:11px 36px 11px 12px;border:1px solid rgba(168,208,203,.36);border-left:3px solid #edbc78;border-radius:3px;background:#091922 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%23edbc78' d='M1.4 1.2 6 5.8l4.6-4.6 1.1 1.1L6 8 .3 2.3z'/%3E%3C/svg%3E") no-repeat right 12px center;color:#eef6ef;font-weight:600;letter-spacing:.6px;box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 4px 12px #0006;cursor:pointer}
+.field select:hover{border-color:#edbc78aa;background-color:#0d2430}
+.secondary input[type=checkbox]{appearance:none;-webkit-appearance:none;width:14px;height:14px;margin:0;border:1px solid rgba(168,208,203,.45);border-radius:2px;background:#091922;display:inline-grid;place-content:center;cursor:pointer}
+.secondary input[type=checkbox]::before{content:"";width:8px;height:8px;background:#6fd3c6;transform:scale(0);transition:transform .12s ease-out}
+.secondary input[type=checkbox]:checked{border-color:#6fd3c6}
+.secondary input[type=checkbox]:checked::before{transform:scale(1)}

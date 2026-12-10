@@ -1,0 +1,5 @@
+# First-Person RX-24 Tactical Carbine & Operator Hands (`fp_rx24_rig.glb`) — License & Attribution
+
+- **Tactical Carbine & Receiver PBR**: Adapted from **M4A1 Assault Rifle** by **nisu** (`https://opengameart.org/content/m4a1-assault-rifle`), licensed under **CC0 1.0 Universal** (`https://creativecommons.org/publicdomain/zero/1.0/`).
+- **EXPS3-Style Open-Aperture Holo Housing & Angled Foregrip**: Adapted from **Ultimate Guns Pack** by **Quaternius** (`https://poly.pizza/bundle/Ultimate-Guns-Pack-cpgUfI4t2F`), licensed under **CC0 1.0 Universal**.
+- **First-Person Sculpted Tactical Gloves & Combat Sleeves**: Adapted from **"fps animated smg"** by **DJMaesen** (`https://sketchfab.com/3d-models/fps-animated-smg-ea3dad7478624495a5a46f40127b0579`), licensed under **Creative Commons Attribution 4.0 International (CC BY 4.0)** (`https://creativecommons.org/licenses/by/4.0/`). Re-graded into two-tone Coyote-Tan / carbon-knuckle tactical gloves and dark charcoal ripstop combat sleeves with lower-left HUD-safe forearm framing.

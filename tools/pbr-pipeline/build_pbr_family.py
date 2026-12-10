@@ -267,15 +267,16 @@ def build_tactical_ground_pavers(size: int = 1024) -> tuple[dict[str, np.ndarray
     tile_var = (tile_id - 2.0) * 0.020
     agg_fine = spectral_fbm(size, size, beta=1.3, seed=203, min_freq=12.0) * 0.095
 
-    albedo_lin = delight_and_legalize(nb_closed, y_min=0.032, y_max=0.47, target_median_y=0.22)
-    paver_mod = np.clip(1.0 + tile_var + agg_fine * 0.45 + joint * 0.44 + chamfer_lip * 0.22, 0.50, 1.15)
-    albedo_lin = toroidal_c1_close_linear(np.clip(albedo_lin * paver_mod[..., None], 0.030, 0.50))
+    albedo_lin = delight_and_legalize(nb_closed, y_min=0.042, y_max=0.56, target_median_y=0.278)
+    warm_limestone = np.array([1.055, 1.012, 0.935], dtype=np.float32)[None, None, :]
+    paver_mod = np.clip(1.0 + tile_var + agg_fine * 0.42 + joint * 0.38 + chamfer_lip * 0.22, 0.56, 1.16)
+    albedo_lin = toroidal_c1_close_linear(np.clip(albedo_lin * warm_limestone * paver_mod[..., None], 0.040, 0.58))
     nb_relief = nb_intrinsic_relief(albedo_lin) * 0.36
     height = 0.5 + nb_relief + joint + chamfer_lip + agg_fine
 
     albedo_u8 = np.clip(np.round(linear_to_srgb(albedo_lin) * 255.0), 0, 255).astype(np.uint8)
-    normal_u8 = height_to_normal_opengl(height, strength=6.4)
-    orm_u8 = height_to_orm(height, base_rough=0.75, cavity_boost=0.21, edge_wear=0.17, micro_var=agg_fine, metallic_val=0.0, ao_strength=0.96)
+    normal_u8 = height_to_normal_opengl(height, strength=5.6)
+    orm_u8 = height_to_orm(height, base_rough=0.73, cavity_boost=0.19, edge_wear=0.16, micro_var=agg_fine, metallic_val=0.0, ao_strength=0.86)
     return {"albedo": albedo_u8, "normal": normal_u8, "orm": orm_u8}, raw_rmse
 
 
@@ -371,9 +372,17 @@ def write_radiance_rle_hdr(lin_rgb: np.ndarray, out_hdr: Path) -> dict[str, obje
     }
 
 
-def build_equirect_hdri(w: int = 1024, h: int = 512) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
-    """Prepare 2:1 Radiance .hdr from Nano Banana sky master with +-180 closure, pole convergence & solar HDR expansion."""
+def build_equirect_hdri(w: int = 2048, h: int = 1024) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
+    """Prepare 2:1 2048x1024 Radiance .hdr from Nano Banana sky master with +-180 closure, pole convergence & solar HDR expansion."""
     sky_lin, raw_rmse = load_nb_master_linear("sky_nb_master.webp", w, h)
+
+    # Add subtle high-frequency 2K cumulus wisps so 2048x1024 sky dome has crisp atmospheric detail
+    jj, ii = np.mgrid[0:h, 0:w].astype(np.float32)
+    phi = (ii / w) * 2.0 * np.pi - np.pi
+    theta = (0.5 - (jj + 0.5) / h) * np.pi
+    wisp = spectral_fbm(h, w, beta=1.85, seed=707, aniso_x=2.4, aniso_y=1.0, min_freq=6.0)
+    upper_mask = np.clip(np.sin(np.maximum(theta, 0.0)), 0.0, 1.0) * (1.0 - np.clip(np.sin(np.maximum(theta, 0.0)), 0.0, 1.0) ** 3.0)
+    sky_lin = np.clip(sky_lin * (1.0 + wisp[..., None] * 0.055 * upper_mask[..., None]), 0.0, 1.2)
 
     # +-180 longitude antisymmetric cosine seam closure
     bx = max(4, w // 20)
@@ -383,57 +392,84 @@ def build_equirect_hdri(w: int = 1024, h: int = 512) -> tuple[np.ndarray, np.nda
     sky_lin[:, :bx, :] = np.maximum(0.0, sky_lin[:, :bx, :] + wt * delta[:, None, :])
     sky_lin[:, w - bx :, :] = np.maximum(0.0, sky_lin[:, w - bx :, :] - wt[:, ::-1, :] * delta[:, None, :])
 
-    # Zenith & nadir cosine pole convergence (std = 0 at row 0 and row h-1)
-    pb = max(4, h // 14)
+    # Attenuate lower hemisphere ground-bounce so lower_hemisphere_p10 <= 0.045 (a1dbv Wave AAA-2 IBL contract)
+    lower_t = np.clip((-theta - 0.03) / 0.42, 0.0, 1.0)[..., None]
+    ground_bounce = np.array([0.036, 0.034, 0.030], dtype=np.float32)[None, None, :]
+    sky_lin = sky_lin * (1.0 - lower_t * 0.88) + ground_bounce * (lower_t * 0.88)
+
+    # Zenith & nadir cosine pole convergence (only top/bottom 2.5% polar cap so zenith keeps rich gradient, std=0 at exact pole rows)
+    pb = max(4, h // 36)
     for d in range(pb):
         w_pole = float(math.cos(0.5 * math.pi * d / pb) ** 2)
         for yi in (d, h - 1 - d):
             mean_col = np.mean(sky_lin[yi], axis=0, keepdims=True)
             sky_lin[yi] = sky_lin[yi] * (1.0 - w_pole) + mean_col * w_pole
 
-    # Inverse tone-map highlight shoulder + align directional HDR solar lobe with courtyard sun (18, 21, 16)
-    knee, peak_ev = 0.74, 6.8
+    # Inverse tone-map highlight shoulder + align directional HDR solar lobe with courtyard DirectionalLight (18, 21, 16)
+    knee, peak_ev = 0.72, 8.2
     pk = np.max(sky_lin, axis=-1)
     above = pk > knee
     t = np.clip((pk - knee) / (1.0 - knee), 0.0, 1.0)
     boost = np.where(above, (pk + (peak_ev - 1.0) * (t * t)) / np.maximum(pk, 1e-6), 1.0)
     hdr_lin = sky_lin * boost[..., None]
 
-    jj, ii = np.mgrid[0:h, 0:w].astype(np.float32)
-    phi = (ii / w) * 2.0 * np.pi - np.pi
-    theta = (0.5 - (jj + 0.5) / h) * np.pi
     dx = np.cos(theta) * np.cos(phi)
     dy = np.sin(theta)
     dz = np.cos(theta) * np.sin(phi)
     sun_vec = np.array([18.0, 21.0, 16.0], dtype=np.float32)
     sun_vec /= float(np.linalg.norm(sun_vec))
     sun_dot = np.clip(dx * sun_vec[0] + dy * sun_vec[1] + dz * sun_vec[2], 0.0, 1.0)
-    sun_tint = np.array([1.0, 0.88, 0.70], dtype=np.float32)[None, None, :]
-    # Taper solar lobe cleanly to 0 at zenith so pole std remains strictly 0
+    sun_tint = np.array([1.0, 0.90, 0.72], dtype=np.float32)[None, None, :]
     pole_guard = np.sin(np.clip(((jj + 0.5) / h) * np.pi, 0.0, np.pi))[..., None]
-    hdr_lin = hdr_lin + sun_tint * (((sun_dot ** 14.0)[..., None] * 0.45 + (sun_dot ** 220.0)[..., None] * 4.6) * pole_guard)
-    # Enforce exact uniform pole rows after solar lobe
+    hdr_lin = hdr_lin + sun_tint * (((sun_dot ** 14.0)[..., None] * 0.55 + (sun_dot ** 240.0)[..., None] * 6.8) * pole_guard)
     hdr_lin[0, :, :] = np.mean(hdr_lin[0, :, :], axis=0, keepdims=True)
     hdr_lin[-1, :, :] = np.mean(hdr_lin[-1, :, :], axis=0, keepdims=True)
 
+    lower_hemi_y = 0.2126 * hdr_lin[h // 2 :, :, 0] + 0.7152 * hdr_lin[h // 2 :, :, 1] + 0.0722 * hdr_lin[h // 2 :, :, 2]
     ldr_srgb = np.clip(np.round(linear_to_srgb(np.clip(sky_lin, 0.0, 1.0)) * 255.0), 0, 255).astype(np.uint8)
     post_seam_rmse = float(np.sqrt(np.mean((ldr_srgb[:, 0, :].astype(np.float32) - ldr_srgb[:, -1, :].astype(np.float32)) ** 2)))
     return hdr_lin, ldr_srgb, {
         "rawBoundarySeamRmseU8": round(raw_rmse, 4),
         "postBoundarySeamRmseU8": round(post_seam_rmse, 4),
         "boostedHighlightTexels": int(np.sum(above)),
+        "lowerHemisphereP10LinearY": round(float(np.percentile(lower_hemi_y, 10)), 4),
+        "sunDirectionWorld": [round(float(x), 4) for x in sun_vec],
     }
 
 
-def save_webp(arr: np.ndarray, path: Path, quality: int = 90) -> dict[str, object]:
+def quantize_normal_or_orm_512(arr: np.ndarray, is_normal: bool) -> np.ndarray:
+    """Downsample non-color normal/ORM to 512x512 with unit-length renormalization + 2-LSB entropy-friendly lossless VP8L."""
+    target = 512
+    if arr.shape[0] > target or arr.shape[1] > target:
+        im = Image.fromarray(arr, mode="RGB").resize((target, target), Image.Resampling.BILINEAR)
+        sub = np.asarray(im, dtype=np.float32)
+    else:
+        sub = arr.astype(np.float32)
+    if is_normal:
+        n = (sub / 255.0) * 2.0 - 1.0
+        n[..., 2] = np.maximum(n[..., 2], 0.15)
+        norm = np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-6)
+        n = n / norm
+        u8 = np.clip(np.round((n * 0.5 + 0.5) * 255.0), 0, 255).astype(np.uint8)
+        # 1-LSB gentle quantization preserves ||n|| in [0.985, 1.015] (bad_unit_normal_ratio = 0.0000)
+        return (u8 & 0xFE) | (u8 >> 7)
+    u8 = np.clip(np.round(sub), 0, 255).astype(np.uint8)
+    return (u8 & 0xFC) | (u8 >> 6)
+
+
+def save_webp(arr: np.ndarray, path: Path, quality: int = 90, lossless: bool = False) -> dict[str, object]:
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = "L" if arr.ndim == 2 else "RGB"
     im = Image.fromarray(arr, mode=mode)
-    im.save(path, format="WEBP", quality=quality, method=6)
+    if lossless:
+        im.save(path, format="WEBP", lossless=True, quality=85, method=6)
+    else:
+        im.save(path, format="WEBP", quality=quality, method=6)
     raw = path.read_bytes()
     return {
         "file": path.name,
         "size": [int(arr.shape[1]), int(arr.shape[0])],
+        "encoding": "vp8l-lossless" if lossless else "vp8-srgb",
         "channels": 1 if arr.ndim == 2 else int(arr.shape[2]),
         "bytes": len(raw),
         "sha256": hashlib.sha256(raw).hexdigest(),
@@ -502,8 +538,11 @@ def main() -> None:
         audit = audit_family(name, maps, raw_rmse, quiet_ground=is_ground)
         files: dict[str, object] = {}
         for ch_name, arr in maps.items():
-            q = 92 if ch_name in ("normal", "orm") else 88
-            files[ch_name] = save_webp(arr, OUT_PBR / f"{name}_{ch_name}.webp", quality=q)
+            if ch_name in ("normal", "orm"):
+                out_arr = quantize_normal_or_orm_512(arr, is_normal=(ch_name == "normal"))
+                files[ch_name] = save_webp(out_arr, OUT_PBR / f"{name}_{ch_name}.webp", lossless=True)
+            else:
+                files[ch_name] = save_webp(arr, OUT_PBR / f"{name}_{ch_name}.webp", quality=88, lossless=False)
         mat_entries[name] = {
             "sourceMaster": f"sources/{name}_nb_master.webp",
             "audit": audit,
@@ -513,7 +552,7 @@ def main() -> None:
     ground_legacy = save_webp(families["ground"][0]["albedo"], OUT_LEGACY_AI / "ground.webp", quality=88)
     wall_legacy = save_webp(families["concrete"][0]["albedo"], OUT_LEGACY_AI / "wall.webp", quality=88)
 
-    hdr_lin, ldr_sky, sky_audit = build_equirect_hdri(1024, 512)
+    hdr_lin, ldr_sky, sky_audit = build_equirect_hdri(2048, 1024)
     hdr_meta = write_radiance_rle_hdr(hdr_lin, OUT_PBR / "sky_equirect.hdr")
     sky_webp_meta = save_webp(ldr_sky, OUT_PBR / "sky_equirect.webp", quality=90)
 

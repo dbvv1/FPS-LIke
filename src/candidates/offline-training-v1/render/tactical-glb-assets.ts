@@ -1,0 +1,376 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import type { WeaponPoseState } from './weapon.js';
+
+const operatorGlbURL = new URL(
+  '../../../../assets/characters/tactical-operator-v2/tactical_operator.glb',
+  import.meta.url,
+).href;
+const fpRx24GlbURL = new URL(
+  '../../../../assets/weapons/rx24-aaa-v2/fp_rx24_rig.glb',
+  import.meta.url,
+).href;
+
+/**
+ * Coated cyan anti-reflective optical glass + crisp glowing SDF crimson 68-MOA EOTech EXPS3
+ * ring-and-dot holographic reticle mounted inside the open HoloOptic sight window.
+ */
+export function createHoloSightReticleMesh(
+  width = 0.048,
+  height = 0.038,
+): THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial> {
+  const geometry = new THREE.PlaneGeometry(width, height);
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    uniforms: {
+      uAspect: { value: width / Math.max(1e-4, height) },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uAspect;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        vec2 pa = vec2(p.x * uAspect, p.y);
+        float r = length(pa);
+
+        // Edge bevel + subtle cyan anti-reflective optical lens coating (see-through center)
+        float edge = max(abs(p.x), abs(p.y));
+        float frameMask = 1.0 - smoothstep(0.92, 1.0, edge);
+        float rimCoat = smoothstep(0.42, 0.94, edge);
+        vec3 glassCol = mix(vec3(0.06, 0.44, 0.58), vec3(0.18, 0.78, 0.94), rimCoat);
+        float glassAlpha = mix(0.15, 0.36, rimCoat) * frameMask;
+
+        // Crisp 68-MOA holographic crimson ring + 4 cardinal ticks + 1-MOA center dot
+        float dotCore = 1.0 - smoothstep(0.085, 0.145, r);
+        float ringDist = abs(r - 0.50);
+        float ringCore = 1.0 - smoothstep(0.052, 0.105, ringDist);
+
+        float tickH = (1.0 - smoothstep(0.042, 0.085, abs(pa.y))) *
+                      smoothstep(0.38, 0.43, abs(pa.x)) * (1.0 - smoothstep(0.68, 0.73, abs(pa.x)));
+        float tickV = (1.0 - smoothstep(0.042, 0.085, abs(pa.x))) *
+                      smoothstep(0.38, 0.43, abs(pa.y)) * (1.0 - smoothstep(0.68, 0.73, abs(pa.y)));
+        float reticle = clamp(max(dotCore, max(ringCore, max(tickH, tickV))), 0.0, 1.0) * frameMask;
+        float halo = (exp(-r * 7.5) * 0.34 + exp(-ringDist * 16.0) * 0.34) * frameMask;
+
+        vec3 crimson = vec3(7.2, 0.045, 0.095) * reticle + vec3(2.8, 0.02, 0.05) * halo;
+        float outAlpha = clamp(max(glassAlpha, reticle * 0.995 + halo * 0.64), 0.0, 0.998);
+        vec3 outCol = mix(glassCol, crimson, clamp(reticle + halo * 0.80, 0.0, 1.0));
+        gl_FragColor = vec4(outCol, outAlpha);
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'rx24-exps3-holo-lens';
+  mesh.renderOrder = 8;
+  mesh.userData.lightingCue = true;
+  mesh.userData.noShadow = true;
+  return mesh;
+}
+
+export type TacticalGlbInfo = {
+  state: 'idle' | 'loading' | 'ready' | 'fallback' | 'disposed';
+  operatorLoaded: boolean;
+  operatorTriangles: number;
+  fpRifleLoaded: boolean;
+  fpRifleTriangles: number;
+};
+
+export class TacticalGlbAssets {
+  private disposed = false;
+  private state: TacticalGlbInfo['state'] = 'idle';
+  private friendlyTemplate: THREE.Group | null = null;
+  private enemyTemplate: THREE.Group | null = null;
+  private operatorTriangles = 0;
+
+  private fpRigRoot: THREE.Group | null = null;
+  private fpMagNode: THREE.Object3D | null = null;
+  private fpMagRest = new THREE.Vector3();
+  private fpBoltNode: THREE.Object3D | null = null;
+  private fpBoltRest = new THREE.Vector3();
+  private fpSupportNode: THREE.Object3D | null = null;
+  private fpSupportRest = new THREE.Vector3();
+  private fpSupportGripOffset: [number, number, number] = [-0.024, -0.114, 0.167];
+  private fpMuzzle: [number, number, number] = [-0.0875, 0.0985, -0.9173];
+  private fpRifleTriangles = 0;
+  private fpFlashMaterials: THREE.MeshStandardMaterial[] = [];
+
+  private ownedGeometries = new Set<THREE.BufferGeometry>();
+  private ownedMaterials = new Set<THREE.Material>();
+  private ownedTextures = new Set<THREE.Texture>();
+
+  get settled(): boolean {
+    return this.state === 'ready' || this.state === 'fallback' || this.state === 'disposed';
+  }
+
+  get operatorReady(): boolean {
+    return this.friendlyTemplate !== null && this.enemyTemplate !== null;
+  }
+
+  get fpRifleReady(): boolean {
+    return this.fpRigRoot !== null;
+  }
+
+  get muzzle(): readonly [number, number, number] {
+    return this.fpMuzzle;
+  }
+
+  get flashMaterials(): readonly THREE.MeshStandardMaterial[] {
+    return this.fpFlashMaterials;
+  }
+
+  get info(): TacticalGlbInfo {
+    return {
+      state: this.state,
+      operatorLoaded: this.operatorReady,
+      operatorTriangles: this.operatorTriangles,
+      fpRifleLoaded: this.fpRifleReady,
+      fpRifleTriangles: this.fpRifleTriangles,
+    };
+  }
+
+  async start(
+    fpParent: THREE.Group,
+    maxAnisotropy: number,
+    onReady?: () => void,
+  ): Promise<void> {
+    if (this.disposed || this.state !== 'idle') return;
+    if (typeof window === 'undefined' || typeof fetch !== 'function') {
+      this.state = 'fallback';
+      return;
+    }
+    this.state = 'loading';
+    const loader = new GLTFLoader();
+    const aniso = Math.max(1, Math.min(8, maxAnisotropy || 4));
+
+    try {
+      const [opGltf, fpGltf] = await Promise.all([
+        loader.loadAsync(operatorGlbURL),
+        loader.loadAsync(fpRx24GlbURL),
+      ]);
+      if (this.disposed) {
+        this.disposeSceneResources(opGltf.scene);
+        this.disposeSceneResources(fpGltf.scene);
+        return;
+      }
+
+      this.trackSceneResources(opGltf.scene, aniso, false);
+      this.trackSceneResources(fpGltf.scene, aniso, true);
+
+      // 1. Extract sculpted Friendly & Enemy Tactical Operator templates
+      const friendlyNode = opGltf.scene.getObjectByName('OperatorFriendly');
+      const enemyNode = opGltf.scene.getObjectByName('OperatorEnemy');
+      if (friendlyNode && enemyNode) {
+        this.friendlyTemplate = friendlyNode as THREE.Group;
+        this.enemyTemplate = enemyNode as THREE.Group;
+        let tris = 0;
+        this.friendlyTemplate.traverse(obj => {
+          if (obj instanceof THREE.Mesh) {
+            const g = obj.geometry;
+            tris += g.index ? g.index.count / 3 : (g.getAttribute('position')?.count ?? 0) / 3;
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const m of mats) {
+              if (m instanceof THREE.MeshStandardMaterial) {
+                m.userData.standardDepthSafe = true;
+                m.envMapIntensity = m.metalness > 0.5 ? 2.15 : 1.35;
+                m.needsUpdate = true;
+              }
+            }
+          }
+        });
+        this.enemyTemplate.traverse(obj => {
+          if (obj instanceof THREE.Mesh) {
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const m of mats) {
+              if (m instanceof THREE.MeshStandardMaterial) {
+                m.userData.standardDepthSafe = true;
+                m.envMapIntensity = m.metalness > 0.5 ? 2.15 : 1.35;
+                m.needsUpdate = true;
+              }
+            }
+          }
+        });
+        this.operatorTriangles = Math.round(tris);
+      }
+
+      // 2. Attach sculpted 1P RX-24 Carbine + DJMaesen Tactical Gloved Hands rig
+      const rigRoot = (fpGltf.scene.getObjectByName('rx24-aaa-root') ?? fpGltf.scene) as THREE.Group;
+      rigRoot.userData.lightingCue = true;
+      let fpTris = 0;
+      rigRoot.traverse(obj => {
+        obj.userData.noShadow = true;
+        if (obj instanceof THREE.Mesh) {
+          const g = obj.geometry;
+          fpTris += g.index ? g.index.count / 3 : (g.getAttribute('position')?.count ?? 0) / 3;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m instanceof THREE.MeshStandardMaterial) {
+              const isMetalOrAnodized = m.name.startsWith('RX24_');
+              m.envMapIntensity = isMetalOrAnodized ? 2.25 : 1.25;
+              if (isMetalOrAnodized) {
+                this.fpFlashMaterials.push(m);
+              }
+              m.needsUpdate = true;
+            }
+          }
+        }
+      });
+      this.fpRifleTriangles = Math.round(fpTris);
+
+      const mag = rigRoot.getObjectByName('rx24-magazine');
+      if (mag) {
+        this.fpMagNode = mag;
+        this.fpMagRest.copy(mag.position);
+      }
+      const bolt = rigRoot.getObjectByName('rx24-bolt');
+      if (bolt) {
+        this.fpBoltNode = bolt;
+        this.fpBoltRest.copy(bolt.position);
+      }
+      const supp = rigRoot.getObjectByName('rx24-support-arm');
+      if (supp) {
+        this.fpSupportNode = supp;
+        this.fpSupportRest.copy(supp.position);
+        const go = supp.userData?.gripOffset;
+        if (Array.isArray(go) && go.length === 3) {
+          this.fpSupportGripOffset = [Number(go[0]), Number(go[1]), Number(go[2])];
+        }
+      }
+      const muz = rigRoot.getObjectByName('rx24-muzzle');
+      if (muz) {
+        this.fpMuzzle = [muz.position.x, muz.position.y, muz.position.z];
+      }
+      const holoAnchor = rigRoot.getObjectByName('rx24-holo-aperture');
+      if (holoAnchor) {
+        const ws = holoAnchor.userData?.windowSize;
+        const w = Array.isArray(ws) ? Number(ws[0]) : 0.048;
+        const h = Array.isArray(ws) ? Number(ws[1]) : 0.038;
+        const lens = createHoloSightReticleMesh(w, h);
+        this.ownedGeometries.add(lens.geometry);
+        this.ownedMaterials.add(lens.material);
+        holoAnchor.add(lens);
+      }
+
+      fpParent.add(rigRoot);
+      this.fpRigRoot = rigRoot;
+      this.state = 'ready';
+      onReady?.();
+    } catch {
+      if (!this.disposed) this.state = 'fallback';
+    }
+  }
+
+  /** Instantiates a zero-duplication shared-geometry sculpted Tactical Operator Group. */
+  createOperatorInstance(friendly: boolean): THREE.Group | null {
+    const tpl = friendly ? this.friendlyTemplate : this.enemyTemplate;
+    if (!tpl) return null;
+    const group = new THREE.Group();
+    group.rotation.order = 'YXZ';
+    tpl.traverse(node => {
+      if (node instanceof THREE.Mesh) {
+        const clone = new THREE.Mesh(node.geometry, node.material);
+        clone.castShadow = true;
+        clone.receiveShadow = true;
+        clone.position.copy(node.position);
+        clone.quaternion.copy(node.quaternion);
+        clone.scale.copy(node.scale);
+        group.add(clone);
+      }
+    });
+    group.userData.friendly = friendly;
+    group.userData.isSculptedGlb = true;
+    return group;
+  }
+
+  /** Zero-allocation per-frame reload & bolt kinematics for the sculpted 1P RX-24 rig. */
+  updateFpRiflePose(pose: WeaponPoseState, visible: boolean): void {
+    if (!this.fpRigRoot) return;
+    this.fpRigRoot.visible = visible;
+    if (!visible) return;
+    if (this.fpMagNode) {
+      this.fpMagNode.position.set(
+        this.fpMagRest.x,
+        this.fpMagRest.y - pose.magazine * 0.18,
+        this.fpMagRest.z,
+      );
+    }
+    if (this.fpBoltNode) {
+      this.fpBoltNode.position.set(
+        this.fpBoltRest.x,
+        this.fpBoltRest.y,
+        this.fpBoltRest.z + pose.bolt * 0.065,
+      );
+    }
+    if (this.fpSupportNode) {
+      this.fpSupportNode.position.set(
+        this.fpSupportRest.x + pose.grasp * this.fpSupportGripOffset[0],
+        this.fpSupportRest.y + pose.grasp * this.fpSupportGripOffset[1] - pose.magazine * 0.18,
+        this.fpSupportRest.z + pose.grasp * this.fpSupportGripOffset[2],
+      );
+    }
+  }
+
+  private trackSceneResources(root: THREE.Object3D, aniso: number, isCue: boolean): void {
+    root.traverse(obj => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const g = obj.geometry;
+      this.ownedGeometries.add(g);
+      if (!g.getAttribute('uv1') && g.getAttribute('uv')) {
+        g.setAttribute('uv1', g.getAttribute('uv'));
+      }
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        this.ownedMaterials.add(m);
+        for (const val of Object.values(m)) {
+          if (val instanceof THREE.Texture) {
+            this.ownedTextures.add(val);
+            val.anisotropy = aniso;
+            val.needsUpdate = true;
+          }
+        }
+        if (isCue && m instanceof THREE.MeshStandardMaterial) {
+          m.shadowSide = THREE.FrontSide;
+        }
+      }
+    });
+  }
+
+  private disposeSceneResources(root: THREE.Object3D): void {
+    root.traverse(obj => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      obj.geometry.dispose();
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        for (const val of Object.values(m)) {
+          if (val instanceof THREE.Texture) val.dispose();
+        }
+        m.dispose();
+      }
+    });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.state = 'disposed';
+    this.fpRigRoot?.removeFromParent();
+    this.fpRigRoot = null;
+    this.friendlyTemplate = null;
+    this.enemyTemplate = null;
+    this.fpFlashMaterials.length = 0;
+    for (const g of this.ownedGeometries) g.dispose();
+    for (const m of this.ownedMaterials) m.dispose();
+    for (const t of this.ownedTextures) t.dispose();
+    this.ownedGeometries.clear();
+    this.ownedMaterials.clear();
+    this.ownedTextures.clear();
+  }
+}

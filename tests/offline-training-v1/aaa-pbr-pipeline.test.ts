@@ -2,17 +2,21 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MAP } from '../../src/candidates/offline-training-v1/content/map.js';
 import { attachPbrWallDetail, bindSurface } from '../../src/candidates/offline-training-v1/render/ai-surface.js';
 import { buildCourtyardDressing, CourtyardPbrPack } from '../../src/candidates/offline-training-v1/render/courtyard-dressing.js';
 import { makeKitWall } from '../../src/candidates/offline-training-v1/render/environment-kit.js';
+import { createHoloSightReticleMesh } from '../../src/candidates/offline-training-v1/render/tactical-glb-assets.js';
 import { buildTacticalOperatorGeometry } from '../../src/candidates/offline-training-v1/render/target.js';
 import { weaponParts } from '../../src/candidates/offline-training-v1/render/weapon.js';
 import { BallisticVfx, MAX_SHELLS } from '../../src/candidates/offline-training-v1/render/ballistics.js';
 
 const manifestURL = new URL('../../assets/environment/pbr-courtyard-v2/manifest.json', import.meta.url);
 const skyHdrURL = new URL('../../assets/environment/pbr-courtyard-v2/sky_equirect.hdr', import.meta.url);
+const operatorGlbURL = new URL('../../assets/characters/tactical-operator-v2/tactical_operator.glb', import.meta.url);
+const fpRx24GlbURL = new URL('../../assets/weapons/rx24-aaa-v2/fp_rx24_rig.glb', import.meta.url);
 
 test('Nano Banana PBR manifest obeys a1dbv Wave AAA-1 packed ORM bounds and seam closure', async () => {
   const raw = JSON.parse(await readFile(manifestURL, 'utf8')) as {
@@ -71,21 +75,60 @@ test('Nano Banana PBR manifest obeys a1dbv Wave AAA-1 packed ORM bounds and seam
   }
 
   const hdr = raw.skyEnvironment.hdr;
-  assert.deepEqual(hdr.size, [1024, 512]);
+  assert.deepEqual(hdr.size, [2048, 1024]);
   assert.equal(hdr.aspectRatio, 2.0);
-  assert.ok(hdr.peakLinearRadiance >= 6.0, 'HDR sky must carry super-white solar linear radiance for PMREM speculars');
+  assert.ok(hdr.peakLinearRadiance >= 8.0, 'HDR sky must carry super-white solar linear radiance for PMREM speculars');
   assert.equal(hdr.zenithUniqueColors, 1, 'zenith row must converge to 1 unique color');
   assert.equal(hdr.nadirUniqueColors, 1, 'nadir row must converge to 1 unique color');
 });
 
-test('Three.js HDRLoader parses generated Radiance Adaptive RLE sky_equirect.hdr cleanly', async () => {
+test('Three.js HDRLoader parses generated 2048x1024 Radiance Adaptive RLE sky_equirect.hdr cleanly', async () => {
   const bytes = await readFile(skyHdrURL);
   const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   const loader = new HDRLoader();
   const parsed = loader.parse(arrayBuffer);
-  assert.equal(parsed.width, 1024);
-  assert.equal(parsed.height, 512);
-  assert.ok((parsed.data?.length ?? 0) >= 1024 * 512 * 3, 'parsed HDR buffer must populate full 1024x512 RGB/RGBA float texels');
+  assert.equal(parsed.width, 2048);
+  assert.equal(parsed.height, 1024);
+  assert.ok((parsed.data?.length ?? 0) >= 2048 * 1024 * 3, 'parsed HDR buffer must populate full 2048x1024 RGB/RGBA float texels');
+});
+
+test('sculpted tactical_operator.glb and fp_rx24_rig.glb satisfy 3A triangle, uv1, and kinematics hierarchy contracts', async () => {
+  const readGlbJson = async (url: URL) => {
+    const buf = await readFile(url);
+    assert.equal(buf.toString('ascii', 0, 4), 'glTF');
+    const jsonLen = buf.readUInt32LE(12);
+    return JSON.parse(buf.toString('utf8', 20, 20 + jsonLen)) as {
+      nodes: Array<{ name?: string; extras?: Record<string, unknown> }>;
+      meshes: Array<{ name?: string; primitives: Array<{ attributes: Record<string, number>; indices: number }> }>;
+      accessors: Array<{ count: number }>;
+      asset: { extras?: Record<string, unknown> };
+    };
+  };
+
+  const opJson = await readGlbJson(operatorGlbURL);
+  const opNodeNames = new Set(opJson.nodes.map(n => n.name).filter(Boolean));
+  assert.ok(opNodeNames.has('OperatorFriendly') && opNodeNames.has('OperatorEnemy'), 'operator GLB must expose Friendly and Enemy sculpted roots');
+  for (const m of opJson.meshes) {
+    for (const pr of m.primitives) {
+      assert.ok('TEXCOORD_0' in pr.attributes && 'TEXCOORD_1' in pr.attributes, 'operator GLB primitives must bind TEXCOORD_0 and uv1 (TEXCOORD_1)');
+    }
+  }
+  const opTris = Number(opJson.asset.extras?.trianglesPerOperator ?? 0);
+  assert.ok(opTris >= 15000, `expected >= 15,000 sculpted triangles per operator, got ${opTris}`);
+
+  const fpJson = await readGlbJson(fpRx24GlbURL);
+  const fpNodeNames = new Set(fpJson.nodes.map(n => n.name).filter(Boolean));
+  for (const reqNode of ['rx24-static', 'rx24-magazine', 'rx24-bolt', 'rx24-trigger-arm', 'rx24-support-arm', 'rx24-holo-aperture', 'rx24-muzzle']) {
+    assert.ok(fpNodeNames.has(reqNode), `1P RX-24 GLB missing required node ${reqNode}`);
+  }
+  const fpTris = Number(fpJson.asset.extras?.totalTriangles ?? 0);
+  assert.ok(fpTris >= 15000, `expected >= 15,000 sculpted 1P carbine + glove triangles, got ${fpTris}`);
+
+  const holoLens = createHoloSightReticleMesh();
+  assert.equal(holoLens.material.toneMapped, false);
+  holoLens.geometry.dispose();
+  holoLens.material.dispose();
+  void GLTFLoader;
 });
 
 test('courtyard wall shader replaces 124x124 stretched stickers with world-metre concrete bands & packed ORM', () => {

@@ -11,6 +11,7 @@ import { KIT, environmentEnabled, makeKitWall, kitTexture, floorPixels, kitBudge
 import { groundLevels, groundUV, createGroundSurface } from './ground.js';
 import { YARD, wallStrip } from './yard.js';
 import { BallisticVfx, createVolumetricSmokeMaterial, createSonarDomeMaterial, Feedback, writeUtilityVisuals, type ActorReaction, type ShotEffect, type TacticalVisuals } from './feedback.js';
+import { TacticalGlbAssets } from './tactical-glb-assets.js';
 import { buildTacticalOperatorGeometry } from './target.js';
 import { MAP } from '../content/map.js';
 import { type Actor, type GameState } from '../sim/types.js';
@@ -45,9 +46,10 @@ export class View {
   private pbrPresented = false;
   private aiMaterials: AiMaterials | FullAiMaterials | undefined;
   private pbrPack: CourtyardPbrPack | undefined;
+  private tacticalAssets: TacticalGlbAssets | undefined;
   private art: ArtStandards | undefined;
   private artSlots: ArtSlot[] = [];
-  get info() { return { ...(this.aiMaterials ? { materials: this.aiMaterials.info } : {}), lighting: { id:this.lighting?LIGHTING_ID:'baseline', environment:this.lighting?(this.dressing?'hemisphere-and-sky':'hemisphere-and-ambient'):'hemisphere', ao:this.lighting?'deterministic-ssao-half-resolution':'none', grade:this.lighting?'cool-shadows-warm-highlights':'none' }, ...(this.pbrPack || this.sky ? { pbrPipeline: { pack: this.pbrPack?.info ?? null, sky: this.sky?.info ?? null, toneMapping: 'ACESFilmicToneMapping', shadowMapSize: [2048, 2048] } } : {}), ...(this.art ? { art: { ...this.art.info, active: this.artPresented } } : {}), ...(this.environment ? { environment: { id: KIT.id, active: this.environmentPresented, budget: kitBudget(MAP.walls.length), evidence: 'offline-estimate' } } : {}), ...(this.dressing ? { dressing: { id: DRESSING_ID, active: this.environmentPresented && this.pbrPresented } } : {}), memory: { ...this.renderer.info.memory }, calls: this.renderer.info.render.calls }; }
+  get info() { return { ...(this.aiMaterials ? { materials: this.aiMaterials.info } : {}), lighting: { id:this.lighting?LIGHTING_ID:'baseline', environment:this.lighting?(this.dressing?'hemisphere-and-sky':'hemisphere-and-ambient'):'hemisphere', ao:this.lighting?'deterministic-ssao-half-resolution':'none', grade:this.lighting?'cool-shadows-warm-highlights':'none' }, ...(this.pbrPack || this.sky || this.tacticalAssets ? { pbrPipeline: { pack: this.pbrPack?.info ?? null, sky: this.sky?.info ?? null, tacticalModels: this.tacticalAssets?.info ?? null, iblMode: this.sky?.info.hdrLoaded ? 'radiance-hdr-pmrem-2048x1024' : 'procedural-sky-pmrem', toneMapping: 'ACESFilmicToneMapping', shadowMapSize: [2048, 2048] } } : {}), ...(this.art ? { art: { ...this.art.info, active: this.artPresented } } : {}), ...(this.environment ? { environment: { id: KIT.id, active: this.environmentPresented, budget: kitBudget(MAP.walls.length), evidence: 'offline-estimate' } } : {}), ...(this.dressing ? { dressing: { id: DRESSING_ID, active: this.environmentPresented && this.pbrPresented } } : {}), memory: { ...this.renderer.info.memory }, calls: this.renderer.info.render.calls }; }
   readonly renderer!: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(80, 1, 0.05, 100);
@@ -58,16 +60,28 @@ export class View {
   private recons: { group: THREE.Group; body: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>; ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>; dome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> }[] = [];
   private revealMarkers: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>[] = [];
   private smokeVeil: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> | null = null;
-  private actors = new Map<string, THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>>();
+  private actors = new Map<string, THREE.Object3D>();
   private operatorGeoFriendly: THREE.BufferGeometry | null = null;
   private operatorGeoEnemy: THREE.BufferGeometry | null = null;
   private operatorMat: THREE.MeshStandardMaterial | null = null;
   private weaponFlashMats: THREE.MeshStandardMaterial[] = [];
   private weapon = new THREE.Group();
   private rifle = new THREE.Group();
+  private fpRifleGlbGroup = new THREE.Group();
   private pistol = new THREE.Group();
-  private flash = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe28a, depthTest: false }));
-  private muzzleLight = new THREE.SpotLight(0xffa63d, 0, 15.0, Math.PI * 0.48, 0.42, 1.35);
+  private flash = new THREE.Mesh(
+    new THREE.SphereGeometry(0.022, 8, 6),
+    new THREE.MeshBasicMaterial({
+      color: 0xfff6dc,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: true,
+      toneMapped: false,
+    }),
+  );
+  private muzzleLight = new THREE.SpotLight(0xffa038, 0, 22.0, Math.PI * 0.485, 0.68, 1.12);
   private bomb = new THREE.Group();
   private geometries = new Set<THREE.BufferGeometry>();
   private materials = new Set<THREE.Material>();
@@ -91,8 +105,8 @@ export class View {
       this.scene.fog = new THREE.Fog(fog, this.lighting ? 46 : 32, this.lighting ? 118 : 80);
       // Sky and ground bounce only. The single sun still carries the modelling and
       // the long shadows; no second directional or broad omni light is added.
-      this.scene.add(new THREE.HemisphereLight(this.lighting?0x9cb9d6:0xb9e7ff, this.lighting?0x585245:0x32413b, this.lighting?0.50:2.1));
-      const sun = new THREE.DirectionalLight(this.lighting?0xffe5bc:0xffdba8, this.lighting?3.85:2.6);
+      this.scene.add(new THREE.HemisphereLight(this.lighting?0xa6c4e2:0xb9e7ff, this.lighting?0x6e6454:0x32413b, this.lighting?0.58:2.1));
+      const sun = new THREE.DirectionalLight(this.lighting?0xffe7c2:0xffdba8, this.lighting?4.15:2.6);
       // Sun from the rear-right: the west wall and north training wall keep a
       // continuous lit face, while the canopy side falls into a readable cool
       // shade instead of a single black wall.
@@ -100,22 +114,22 @@ export class View {
       this.scene.add(sun); this.scene.add(sun.target);
       if(this.lighting){
         sun.target.position.set(0, 0, -1); sun.target.updateMatrixWorld();
-        this.renderer.toneMapping=THREE.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.03;
-        this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;
-        sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
+        this.renderer.toneMapping=THREE.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.05;
+        this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFShadowMap;
+        sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.radius=2.0;
         // The shadow frustum covers the training floor only; the far wall
         // caps and the observation block stay outside it, keeping texels dense.
         Object.assign(sun.shadow.camera,{left:-17,right:17,top:17,bottom:-17,near:1,far:70});
         sun.shadow.camera.updateProjectionMatrix();sun.shadow.normalBias=.03;sun.shadow.bias=-.00016;
         this.sky=createCourtyardSky(this.renderer,sun.position,envTex=>{
           this.scene.environment=envTex;
-          this.scene.environmentIntensity=.60;
+          this.scene.environmentIntensity=.74;
           this.rolesDirty=true;
         });
         this.scene.add(this.sky.mesh);
         this.geometries.add(this.sky.mesh.geometry);this.materials.add(this.sky.mesh.material);
         if(this.sky.environment){
-          this.scene.environment=this.sky.environment.texture;this.scene.environmentIntensity=.48;
+          this.scene.environment=this.sky.environment.texture;this.scene.environmentIntensity=.58;
         }
         this.post=createLightingPost(this.renderer,this.scene,this.camera);
       }
@@ -170,7 +184,7 @@ vGroundWearUv=vec2(.5);
         shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
 #ifdef USE_MAP
 vec4 groundWearTexel=texture2D(groundWear,vGroundWearUv);
-diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
+diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.36);
 #endif`);
       };
       material.customProgramCacheKey=()=>'courtyard-ground-wear-v1';
@@ -288,17 +302,25 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     bombStrip.userData.noShadow = true;
     this.scene.add(this.bomb);
     this.makeWeapon(this.rifle, false); this.makeWeapon(this.pistol, true);
+    this.fpRifleGlbGroup.visible = false;
+    this.fpRifleGlbGroup.userData.lightingCue = true;
     if (this.dressing && typeof window !== 'undefined') {
+      const maxAnisotropy = this.renderer.capabilities?.getMaxAnisotropy?.() ?? 4;
       this.pbrPack = new CourtyardPbrPack();
       void this.pbrPack.start({
         floor: material,
         walls: aiWalls,
         scene: this.scene,
         weapons: [this.rifle, this.pistol],
-        maxAnisotropy: this.renderer.capabilities?.getMaxAnisotropy?.() ?? 4,
+        maxAnisotropy,
+      });
+      this.tacticalAssets = new TacticalGlbAssets();
+      void this.tacticalAssets.start(this.fpRifleGlbGroup, maxAnisotropy, () => {
+        this.upgradeActorsToSculptedGlb();
+        this.rolesDirty = true;
       });
     }
-    this.weapon.add(this.rifle, this.pistol, this.flash, this.muzzleLight, this.muzzleLight.target, this.ballistics.muzzleStar); this.flash.position.set(0.01, 0.03, -0.7); this.flash.visible = false;
+    this.weapon.add(this.rifle, this.fpRifleGlbGroup, this.pistol, this.flash, this.muzzleLight, this.muzzleLight.target, this.ballistics.muzzleStar); this.flash.position.set(0.01, 0.03, -0.7); this.flash.visible = false;
     this.muzzleLight.position.set(0.04, 0.05, -0.74); this.muzzleLight.target.position.set(0.01, -0.02, -3.2); this.muzzleLight.intensity = 0;
     this.weapon.userData.lightingCue=true;
     this.camera.add(this.weapon); this.scene.add(this.camera);
@@ -502,16 +524,19 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
       if (part.arm) geometry.computeBoundingSphere();
       let partMat: THREE.Material;
       if (isEmissiveSight) {
-        const basic = new THREE.MeshBasicMaterial({ color: part.color });
+        const basic = new THREE.MeshBasicMaterial({ color: part.color, depthWrite: false });
         basic.toneMapped = false;
         partMat = basic;
       } else if (isHoloLens) {
         partMat = new THREE.MeshStandardMaterial({
-          color: 0x3b6878,
-          roughness: 0.08,
-          metalness: 0.25,
+          color: 0x28d6f0,
+          emissive: 0x1298b8,
+          emissiveIntensity: 0.55,
+          roughness: 0.04,
+          metalness: 0.28,
           transparent: true,
-          opacity: 0.30,
+          opacity: 0.46,
+          side: THREE.DoubleSide,
           depthWrite: false,
         });
       } else {
@@ -527,6 +552,8 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
       }
       const mesh = new THREE.Mesh(geometry, partMat);
       mesh.position.set(...part.position);mesh.rotation.x=part.tilt??0;mesh.userData.part=part;
+      if (isHoloLens) mesh.renderOrder = 5;
+      else if (isEmissiveSight) mesh.renderOrder = 6;
       if (part.arm) {
         mesh.userData.triIndices = new Uint16Array(triList);
         mesh.userData.armCache = { x: NaN, y: NaN, z: NaN, pitch: NaN, roll: NaN, px: NaN, py: NaN, pz: NaN } satisfies ArmPoseCache;
@@ -613,8 +640,14 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     this.weapon.position.set(pose.x, pose.y, pose.z);
     this.weapon.rotation.set(pose.pitch, 0, pose.roll, 'ZYX');
     this.weapon.visible = !observer && player.hp > 0;
-    this.rifle.visible = player.weapon === 'rifle'; this.pistol.visible = player.weapon === 'pistol';
-    if (this.weapon.visible) {
+    const useGlbFpRifle = Boolean(this.tacticalAssets?.fpRifleReady);
+    this.rifle.visible = !useGlbFpRifle && player.weapon === 'rifle';
+    this.fpRifleGlbGroup.visible = useGlbFpRifle && this.weapon.visible && player.weapon === 'rifle';
+    this.pistol.visible = player.weapon === 'pistol';
+    if (useGlbFpRifle) {
+      this.tacticalAssets!.updateFpRiflePose(pose, this.weapon.visible && player.weapon === 'rifle');
+    }
+    if (this.weapon.visible && (!useGlbFpRifle || player.weapon !== 'rifle')) {
       const activeGroup = player.weapon === 'rifle' ? this.rifle : this.pistol;
       const children = activeGroup.children;
       for (let c = 0; c < children.length; c++) {
@@ -651,89 +684,69 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
         }
       }
     }
-    const muzzle = weaponMuzzle(player.weapon);
+    const muzzle = useGlbFpRifle && player.weapon === 'rifle'
+      ? this.tacticalAssets!.muzzle
+      : weaponMuzzle(player.weapon);
     this.flash.position.set(muzzle[0], muzzle[1], muzzle[2]);
     const flashActive = this.weapon.visible && pose.flash > 0;
-    this.flash.visible = flashActive; this.flash.scale.setScalar(.65 + pose.flash * .85);
-    this.muzzleLight.position.set(muzzle[0] + 0.08, muzzle[1] + 0.11, muzzle[2] + 0.16);
-    this.muzzleLight.target.position.set(muzzle[0] - 0.04, muzzle[1] - 0.12, muzzle[2] - 2.8);
-    this.muzzleLight.intensity = flashActive ? pose.flash * 34.0 : 0;
+    this.flash.visible = flashActive; this.flash.scale.setScalar(.55 + pose.flash * .65);
+    this.muzzleLight.position.set(muzzle[0] + 0.06, muzzle[1] + 0.10, muzzle[2] - 0.08);
+    this.muzzleLight.target.position.set(muzzle[0] - 0.04, muzzle[1] - 0.16, muzzle[2] - 4.5);
+    this.muzzleLight.intensity = flashActive ? pose.flash * 92.0 : 0;
     scratchColor.setHex(flashActive ? 0xff9233 : 0x000000);
-    const bounceInt = flashActive ? pose.flash * 0.34 : 0;
+    const bounceInt = flashActive ? pose.flash * 0.48 : 0;
     for (let m = 0; m < this.weaponFlashMats.length; m++) {
       const wMat = this.weaponFlashMats[m]!;
       wMat.emissive.copy(scratchColor);
       wMat.emissiveIntensity = bounceInt;
     }
+    if (this.tacticalAssets) {
+      const glbMats = this.tacticalAssets.flashMaterials;
+      for (let m = 0; m < glbMats.length; m++) {
+        const gMat = glbMats[m]!;
+        gMat.emissive.copy(scratchColor);
+        gMat.emissiveIntensity = bounceInt * 0.65;
+      }
+    }
     this.ballistics.updateMuzzle(muzzle, pose.flash, state.shots.length);
     this.ballistics.update(state, player, yaw, pitch, effects, !!observer);
 
     const actors = state.actors;
+    const useSculptedOperators = Boolean(this.tacticalAssets?.operatorReady);
     for (let a = 0; a < actors.length; a++) {
       const actor = actors[a]!;
       if (!observer && actor.id === player.id) continue;
       const friendly = actor.team === player.team;
       let model = this.actors.get(actor.id);
+      if (model && useSculptedOperators && !model.userData.isSculptedGlb) {
+        this.scene.remove(model);
+        model = undefined;
+      }
       if (!model) {
-        if (!this.operatorMat) {
-          const mat = new THREE.MeshStandardMaterial({
-            vertexColors: true,
-            roughness: 1.0,
-            metalness: 1.0,
-            emissive: 0x0e1419,
-            emissiveIntensity: 0.04,
-          });
-          mat.userData.standardDepthSafe = true;
-          mat.onBeforeCompile = shader => {
-            shader.vertexShader = 'attribute vec3 aOperatorPbr;\nattribute vec3 aOperatorBodyPos;\nvarying vec3 vOperatorPbr;\nvarying vec3 vOperatorBodyPos;\n' + shader.vertexShader;
-            shader.vertexShader = shader.vertexShader.replace(
-              '#include <begin_vertex>',
-              '#include <begin_vertex>\n  vOperatorPbr = aOperatorPbr;\n  vOperatorBodyPos = aOperatorBodyPos;\n  vOperatorPbr.z *= mix(0.74, 1.0, clamp(aOperatorBodyPos.y / 1.15, 0.0, 1.0));',
-            );
-            shader.fragmentShader = [
-              'varying vec3 vOperatorPbr;',
-              'varying vec3 vOperatorBodyPos;',
-              shader.fragmentShader,
-            ].join('\n');
-            shader.fragmentShader = shader.fragmentShader.replace(
-              '#include <color_fragment>',
-              `#include <color_fragment>
-  // 3D Cordura 1000D ripstop micro-weave + MOLLE tactical webbing relief
-  float opWeave = sin(vOperatorBodyPos.x * 220.0) * sin(vOperatorBodyPos.y * 220.0 + vOperatorBodyPos.z * 220.0);
-  float inCarrier = smoothstep(1.03, 1.06, vOperatorBodyPos.y) * (1.0 - smoothstep(1.38, 1.42, vOperatorBodyPos.y));
-  float molleRow = sin(vOperatorBodyPos.y * 170.0);
-  float gearRelief = inCarrier * (smoothstep(0.35, 0.95, molleRow) * 0.12);
-  diffuseColor.rgb *= vOperatorPbr.z * (1.0 + opWeave * 0.032 + gearRelief);`,
-            );
-            shader.fragmentShader = shader.fragmentShader.replace(
-              '#include <roughnessmap_fragment>',
-              '#include <roughnessmap_fragment>\n  roughnessFactor = clamp(roughnessFactor * vOperatorPbr.x + opWeave * 0.025, 0.06, 0.98);',
-            );
-            shader.fragmentShader = shader.fragmentShader.replace(
-              '#include <metalnessmap_fragment>',
-              '#include <metalnessmap_fragment>\n  metalnessFactor *= vOperatorPbr.y;',
-            );
-          };
-          mat.customProgramCacheKey = () => 'tactical-operator-pbr-v4';
-          this.operatorMat = mat;
-          this.materials.add(mat);
+        if (useSculptedOperators) {
+          model = this.tacticalAssets!.createOperatorInstance(friendly) ?? undefined;
         }
-        const sharedGeo = friendly
-          ? (this.operatorGeoFriendly ?? (this.operatorGeoFriendly = buildTacticalOperatorGeometry(true), this.geometries.add(this.operatorGeoFriendly), this.operatorGeoFriendly))
-          : (this.operatorGeoEnemy ?? (this.operatorGeoEnemy = buildTacticalOperatorGeometry(false), this.geometries.add(this.operatorGeoEnemy), this.operatorGeoEnemy));
-        model = new THREE.Mesh(sharedGeo, this.operatorMat);
-        model.castShadow = true;
-        model.receiveShadow = true;
-        model.rotation.order = 'YXZ';
-        model.userData.friendly = friendly;
+        if (!model) {
+          model = this.createFallbackOperatorMesh(friendly);
+        }
         model.userData.poseCache = { x: NaN, y: NaN, z: NaN, yaw: NaN, crouch: false, angle: NaN } satisfies ActorPoseCache;
         this.scene.add(model); this.actors.set(actor.id, model);
         this.rolesDirty = true;
       } else if (model.userData.friendly !== friendly) {
-        model.geometry = friendly
-          ? (this.operatorGeoFriendly ?? (this.operatorGeoFriendly = buildTacticalOperatorGeometry(true), this.geometries.add(this.operatorGeoFriendly), this.operatorGeoFriendly))
-          : (this.operatorGeoEnemy ?? (this.operatorGeoEnemy = buildTacticalOperatorGeometry(false), this.geometries.add(this.operatorGeoEnemy), this.operatorGeoEnemy));
-        model.userData.friendly = friendly;
+        if (useSculptedOperators) {
+          const prevCache = model.userData.poseCache as ActorPoseCache;
+          this.scene.remove(model);
+          model = this.tacticalAssets!.createOperatorInstance(friendly) ?? this.createFallbackOperatorMesh(friendly);
+          model.userData.poseCache = prevCache;
+          prevCache.x = NaN;
+          this.scene.add(model); this.actors.set(actor.id, model);
+          this.rolesDirty = true;
+        } else if (model instanceof THREE.Mesh) {
+          model.geometry = friendly
+            ? (this.operatorGeoFriendly ?? (this.operatorGeoFriendly = buildTacticalOperatorGeometry(true), this.geometries.add(this.operatorGeoFriendly), this.operatorGeoFriendly))
+            : (this.operatorGeoEnemy ?? (this.operatorGeoEnemy = buildTacticalOperatorGeometry(false), this.geometries.add(this.operatorGeoEnemy), this.operatorGeoEnemy));
+          model.userData.friendly = friendly;
+        }
       }
       this.feedback.actorInto(actor, scratchReaction);
       model.visible = scratchReaction.visible;
@@ -894,7 +907,47 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
       this.renderer.render(this.scene, this.camera);
     }
     this.environmentPresented = this.environment; this.artPresented = this.art?.info.state === 'ready';
-    this.pbrPresented = (!this.pbrPack || this.pbrPack.settled) && (!this.sky || this.sky.settled);
+    this.pbrPresented = (!this.pbrPack || this.pbrPack.settled) && (!this.sky || this.sky.settled) && (!this.tacticalAssets || this.tacticalAssets.settled);
+  }
+  private createFallbackOperatorMesh(friendly: boolean): THREE.Mesh {
+    if (!this.operatorMat) {
+      const mat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.78,
+        metalness: 0.12,
+        emissive: 0x0e1419,
+        emissiveIntensity: 0.04,
+      });
+      mat.userData.standardDepthSafe = true;
+      this.operatorMat = mat;
+      this.materials.add(mat);
+    }
+    const sharedGeo = friendly
+      ? (this.operatorGeoFriendly ?? (this.operatorGeoFriendly = buildTacticalOperatorGeometry(true), this.geometries.add(this.operatorGeoFriendly), this.operatorGeoFriendly))
+      : (this.operatorGeoEnemy ?? (this.operatorGeoEnemy = buildTacticalOperatorGeometry(false), this.geometries.add(this.operatorGeoEnemy), this.operatorGeoEnemy));
+    const mesh = new THREE.Mesh(sharedGeo, this.operatorMat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.rotation.order = 'YXZ';
+    mesh.userData.friendly = friendly;
+    return mesh;
+  }
+  private upgradeActorsToSculptedGlb() {
+    if (!this.tacticalAssets?.operatorReady) return;
+    for (const [id, existing] of this.actors.entries()) {
+      if (existing.userData.isSculptedGlb) continue;
+      const friendly = Boolean(existing.userData.friendly);
+      const upgraded = this.tacticalAssets.createOperatorInstance(friendly);
+      if (!upgraded) continue;
+      upgraded.position.copy(existing.position);
+      upgraded.rotation.copy(existing.rotation);
+      upgraded.scale.copy(existing.scale);
+      upgraded.visible = existing.visible;
+      upgraded.userData.poseCache = existing.userData.poseCache;
+      this.scene.remove(existing);
+      this.scene.add(upgraded);
+      this.actors.set(id, upgraded);
+    }
   }
   reset() {
     this.artPresented = false; this.environmentPresented = false; this.pbrPresented = false; this.muzzleLight.intensity = 0; this.feedback.reset(); this.ballistics.reset();
@@ -904,5 +957,5 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     for (let i = 0; i < this.revealMarkers.length; i++) this.revealMarkers[i]!.visible = false;
     if (this.smokeVeil) this.smokeVeil.visible = false;
   }
-  dispose() { this.artPresented=false; this.art?.dispose(); this.aiMaterials?.dispose(); this.pbrPack?.dispose(); this.sky?.dispose(); this.post?.dispose(); if(this.lighting)this.scene.traverse(o=>{if(o instanceof THREE.DirectionalLight)o.shadow.dispose();}); this.environmentPresented=false;for (const g of this.geometries) g.dispose(); for (const m of this.materials) m.dispose(); for(const t of this.textures)t.dispose(); for(const t of this.dressingTextures)t.dispose(); this.renderer?.dispose(); }
+  dispose() { this.artPresented=false; this.art?.dispose(); this.aiMaterials?.dispose(); this.pbrPack?.dispose(); this.tacticalAssets?.dispose(); this.sky?.dispose(); this.post?.dispose(); if(this.lighting)this.scene.traverse(o=>{if(o instanceof THREE.DirectionalLight)o.shadow.dispose();}); this.environmentPresented=false;for (const g of this.geometries) g.dispose(); for (const m of this.materials) m.dispose(); for(const t of this.textures)t.dispose(); for(const t of this.dressingTextures)t.dispose(); this.renderer?.dispose(); }
 }
