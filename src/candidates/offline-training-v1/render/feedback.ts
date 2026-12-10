@@ -153,3 +153,5 @@ export class Feedback {
   }
   reset() { this.round = 0; this.count = 0; this.endedAt = null; this.events.length = 0; }
 }
+
+export { BallisticVfx, createVolumetricSmokeMaterial } from './ballistics.js';
