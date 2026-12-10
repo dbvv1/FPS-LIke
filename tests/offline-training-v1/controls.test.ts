@@ -550,3 +550,23 @@ test('re-entering pointer lock shields residual movementX/movementY on the lock 
     env.restore();
   }
 });
+
+test('initial pointer-lock cursor-centering warp spike (>350px) on first deployment is filtered without blocking normal aim', async t => {
+  const env = environment(), canvas = new FakeCanvas(env.document);
+  let now = 100; t.mock.method(performance, 'now', () => now);
+  const controls = new Controls(canvas as unknown as HTMLCanvasElement, () => {}, () => {});
+  try {
+    await controls.lock();
+    now = 104;
+    env.document.dispatchEvent(event('mousemove', { movementX: -3180, movementY: -725 }));
+    assert.equal(controls.yaw, 0, 'first-lock browser cursor-centering warp must not snap yaw');
+    assert.equal(controls.pitch, 0, 'first-lock browser cursor-centering warp must not snap pitch to ceiling');
+    now = 112;
+    env.document.dispatchEvent(event('mousemove', { movementX: 50, movementY: -25 }));
+    assert.ok(Math.abs(controls.yaw - 0.1) < 1e-12, 'ordinary mouse motion right after initial lock works normally');
+    assert.ok(Math.abs(controls.pitch - 0.05) < 1e-12);
+  } finally {
+    controls.dispose();
+    env.restore();
+  }
+});

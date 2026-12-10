@@ -141,8 +141,8 @@ export class BallisticVfx {
   readonly decals: THREE.InstancedMesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
   readonly beaconHologram = new THREE.Group();
 
-  private readonly muzzleFinA: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
-  private readonly muzzleFinB: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  private readonly muzzleFinA: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private readonly muzzleFinB: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private readonly beaconPillar: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
   private readonly beaconRing: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
 
@@ -162,8 +162,14 @@ export class BallisticVfx {
     this.muzzleStar.visible = false;
     const finMat = new THREE.MeshBasicMaterial({ color: 0xffb85c, side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true, opacity: 0.85 });
     finMat.toneMapped = false;
-    this.muzzleFinA = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.042), finMat);
-    this.muzzleFinB = new THREE.Mesh(new THREE.PlaneGeometry(0.042, 0.17), finMat);
+    const diamond = (rx: number, ry: number) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute([-rx,0,0, 0,-ry,0, rx,0,0, -rx,0,0, rx,0,0, 0,ry,0], 3));
+      g.computeVertexNormals();
+      return g;
+    };
+    this.muzzleFinA = new THREE.Mesh(diamond(0.115, 0.019), finMat);
+    this.muzzleFinB = new THREE.Mesh(diamond(0.019, 0.115), finMat);
     this.muzzleFinA.rotation.z = Math.PI * 0.25;
     this.muzzleFinB.rotation.z = Math.PI * 0.25;
     this.muzzleFinA.userData.noShadow = true;

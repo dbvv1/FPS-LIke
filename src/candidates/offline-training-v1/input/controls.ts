@@ -22,6 +22,7 @@ export class Controls {
   private wasUnlockedMidSession = false;
   private reentryShieldActive = false;
   private reentryLockTime = -Infinity;
+  private lastLockAcquiredAt = -Infinity;
   private reentryFrameId: number | null = null;
   private lockGeneration = 0;
   private abort = new AbortController();
@@ -73,7 +74,10 @@ export class Controls {
       } else {
         this.requestPending = false;
         this.error('');
-        if (!wasLocked && this.wasUnlockedMidSession) this.armReentryShield();
+        if (!wasLocked) {
+          this.lastLockAcquiredAt = performance.now();
+          if (this.wasUnlockedMidSession) this.armReentryShield();
+        }
         this.hasEverLocked = true;
         if (!wasLocked) this.changed(true);
       }
@@ -91,6 +95,8 @@ export class Controls {
       const mx = Number.isFinite(e.movementX) ? e.movementX : 0;
       const my = Number.isFinite(e.movementY) ? e.movementY : 0;
       if (mx === 0 && my === 0) return;
+      // Drop synthetic cursor-centering warp spikes (>350px) emitted by Chromium on initial pointer-lock entry.
+      if (performance.now() - this.lastLockAcquiredAt < 400 && Math.hypot(mx, my) > 350) return;
       const scale = 0.002 * this.sensitivity();
       this.yaw += mx * scale; this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch - my * scale));
       this.add({ type: 'aim', yaw: this.yaw, pitch: this.pitch });
