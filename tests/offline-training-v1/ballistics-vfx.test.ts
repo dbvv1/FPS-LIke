@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import {
   BallisticVfx,
   MAX_DECALS,
+  createSonarDomeMaterial,
   createVolumetricSmokeMaterial,
 } from '../../src/candidates/offline-training-v1/render/ballistics.js';
 import { Feedback } from '../../src/candidates/offline-training-v1/render/feedback.js';
@@ -42,7 +43,7 @@ test('instanced ballistic tracers, directional sparks, decal ring-buffer, and pl
     assert.equal(vfx.tracers.visible, true);
     assert.equal(vfx.tracers.count, 1);
     assert.equal(vfx.sparks.visible, true);
-    assert.equal(vfx.sparks.count, 3);
+    assert.equal(vfx.sparks.count, 6);
     assert.equal(vfx.decals.visible, true);
     assert.equal(vfx.decals.count, 1);
 
@@ -76,6 +77,7 @@ test('instanced ballistic tracers, directional sparks, decal ring-buffer, and pl
     };
     vfx.update(plantedState, plantedState.actors.find(a => a.id === 'player')!, 0, 0, [], false);
     assert.equal(vfx.beaconHologram.visible, true);
+    assert.ok(vfx.beaconHologram.children.length >= 6, 'deployed Relay Beacon builds full 6-part pylon + core + gimbal hologram assembly');
     const pillarMesh = vfx.beaconHologram.children[0] as THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
     const normalColor = (pillarMesh.material.uniforms['uColor']!.value as THREE.Vector3).clone();
 
@@ -98,17 +100,24 @@ test('instanced ballistic tracers, directional sparks, decal ring-buffer, and pl
   }
 });
 
-test('volumetric Fresnel smoke shader exposes deterministic uniforms and valid GLSL entrypoints', () => {
+test('volumetric Beer-Lambert smoke and 3D Recon sonar dome shaders expose deterministic uniforms and valid GLSL entrypoints', () => {
   const mat = createVolumetricSmokeMaterial();
+  const dome = createSonarDomeMaterial();
   try {
     assert.equal(mat.transparent, true);
     assert.equal(mat.depthWrite, false);
     assert.equal(mat.toneMapped, false);
     assert.match(mat.vertexShader, /void main\(\)/);
     assert.match(mat.fragmentShader, /triNoise/);
-    assert.match(mat.fragmentShader, /smoothstep\(0\.04, 0\.64, ndv\)/);
+    assert.match(mat.fragmentShader, /beerLambert/);
     assert.equal(mat.uniforms['uTime']!.value, 0);
+
+    assert.equal(dome.transparent, true);
+    assert.equal(dome.depthWrite, false);
+    assert.match(dome.fragmentShader, /scanBands/);
+    assert.equal(dome.uniforms['uTime']!.value, 0);
   } finally {
     mat.dispose();
+    dome.dispose();
   }
 });

@@ -5,6 +5,7 @@ import { SECOND, type Actor, type GameState, type Vec3 } from '../sim/types.js';
 export const RADAR_SIZE = 168;
 export const RADAR_RADIUS = 74;
 export const RADAR_SCALE = 4.25; // pixels per world meter (~17.4m radius around viewer)
+export const RADAR_SAFE_ICON_RADIUS = RADAR_RADIUS - 14; // 14px moat prevents bezel clipping & N-badge crowding
 
 export type RadarPoint = {
   x: number;
@@ -61,7 +62,7 @@ export function projectToRadar(
   targetZ: number,
   center = RADAR_SIZE * 0.5,
   scale = RADAR_SCALE,
-  maxRadius = RADAR_RADIUS - 5,
+  maxRadius = RADAR_SAFE_ICON_RADIUS,
 ): RadarPoint {
   const dx = targetX - originX;
   const dz = targetZ - originZ;
@@ -81,6 +82,77 @@ export function projectToRadar(
     clamped = true;
   }
   return { x: center + rx, y: center + ry, clamped, angle };
+}
+
+/**
+ * Deterministic screen-space icon de-clustering pass for rendering.
+ * Separates overlapping contacts/beacon icons by at least `minSep` pixels while keeping
+ * every icon strictly inside `maxRadius` so zero bezel truncation occurs.
+ */
+export function declusterRadarIcons(
+  points: ReadonlyArray<{ x: number; y: number }>,
+  center = RADAR_SIZE * 0.5,
+  maxRadius = RADAR_SAFE_ICON_RADIUS,
+  minSep = 12.2,
+  fixedAvoid: ReadonlyArray<{ x: number; y: number; radius: number }> = [],
+): Array<{ x: number; y: number }> {
+  const out = points.map(p => ({ x: p.x, y: p.y }));
+  if (out.length === 0) return out;
+
+  for (let iter = 0; iter < 8; iter++) {
+    for (let i = 0; i < out.length; i++) {
+      const a = out[i]!;
+      for (let f = 0; f < fixedAvoid.length; f++) {
+        const av = fixedAvoid[f]!;
+        let dx = a.x - av.x;
+        let dy = a.y - av.y;
+        const d = Math.hypot(dx, dy);
+        if (d < av.radius) {
+          if (d < 1e-4) { dx = 1; dy = 0; }
+          else { dx /= d; dy /= d; }
+          const push = (av.radius - d) * 0.75;
+          a.x += dx * push;
+          a.y += dy * push;
+        }
+      }
+      for (let j = i + 1; j < out.length; j++) {
+        const b = out[j]!;
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let d = Math.hypot(dx, dy);
+        if (d >= minSep) continue;
+        if (d < 1e-4) {
+          // Deterministic tangential split perpendicular to radial vector from center
+          const rx = a.x - center;
+          const ry = a.y - center;
+          const rl = Math.hypot(rx, ry) || 1;
+          dx = -ry / rl;
+          dy = rx / rl;
+          d = 1;
+        } else {
+          dx /= d;
+          dy /= d;
+        }
+        const push = (minSep - (d === 1 && Math.hypot(b.x - a.x, b.y - a.y) < 1e-4 ? 0 : d)) * 0.54;
+        a.x -= dx * push;
+        a.y -= dy * push;
+        b.x += dx * push;
+        b.y += dy * push;
+      }
+    }
+    for (let i = 0; i < out.length; i++) {
+      const p = out[i]!;
+      const rx = p.x - center;
+      const ry = p.y - center;
+      const r = Math.hypot(rx, ry);
+      if (r > maxRadius && r > 1e-6) {
+        const k = maxRadius / r;
+        p.x = center + rx * k;
+        p.y = center + ry * k;
+      }
+    }
+  }
+  return out;
 }
 
 export function classifyCourtyardZone(pos: Vec3): string {
@@ -118,12 +190,18 @@ export function buildRadarSnapshot(
     y: center - cosY * northR,
   };
 
-  const siteProj = projectToRadar(ox, oz, viewYaw, MAP.site.x, MAP.site.z, center);
+  // Project site terrain zone un-clamped so the site ring stays glued to actual courtyard geometry
+  // instead of piling onto clamped teammate chevrons at the top bezel.
+  const siteTerrain = projectToRadar(ox, oz, viewYaw, MAP.site.x, MAP.site.z, center, RADAR_SCALE, 260);
+  const siteOffRadar = Math.hypot(siteTerrain.x - center, siteTerrain.y - center) > RADAR_RADIUS - 10;
   const remainingBombSec = state.bomb.planted && state.bomb.explodeAt !== null
     ? (state.bomb.explodeAt - state.time) / SECOND
     : Infinity;
   const site = {
-    ...siteProj,
+    x: siteTerrain.x,
+    y: siteTerrain.y,
+    clamped: siteOffRadar,
+    angle: siteTerrain.angle,
     radiusPx: MAP.siteRadius * RADAR_SCALE,
     planted: state.bomb.planted,
     urgent: state.bomb.planted && remainingBombSec <= 10,
@@ -163,10 +241,9 @@ export function buildRadarSnapshot(
     if (state.time >= u.expiresAt) continue;
     const active = u.activeAt <= state.time;
     const ally = u.team === player.team;
-    // Anti-cheat: unactivated in-flight enemy utility is not shown before activation.
     if (!ally && !active) continue;
     if (!active) continue;
-    const p = projectToRadar(ox, oz, viewYaw, u.position.x, u.position.z, center, RADAR_SCALE, RADAR_RADIUS + 20);
+    const p = projectToRadar(ox, oz, viewYaw, u.position.x, u.position.z, center, RADAR_SCALE, RADAR_RADIUS + 24);
     if (u.kind === 'smoke') {
       const age = state.time - u.activeAt;
       const rem = u.expiresAt - state.time;
@@ -178,7 +255,7 @@ export function buildRadarSnapshot(
         radiusPx: u.radius * bloom * RADAR_SCALE,
         kind: 'smoke',
         ally,
-        opacity: 0.75 * fade,
+        opacity: 0.72 * fade,
       });
     } else {
       const cycle = ((state.time - u.activeAt) % SECOND) / SECOND;
@@ -189,7 +266,7 @@ export function buildRadarSnapshot(
         radiusPx: pulseR * RADAR_SCALE,
         kind: 'recon',
         ally,
-        opacity: Math.max(0.18, (1 - cycle) * 0.72),
+        opacity: Math.max(0.15, (1 - cycle) * 0.58),
       });
     }
   }
@@ -245,7 +322,6 @@ export function buildRadarSnapshot(
       });
     }
   } else if (!observed) {
-    // Fallback when called without `observed`: only friendly active recon beacons' revealedIds.
     for (let i = 0; i < rawUtils.length; i++) {
       const u = rawUtils[i]!;
       if (u.kind !== 'recon' || u.team !== player.team || u.activeAt > state.time || state.time >= u.expiresAt) continue;
@@ -331,12 +407,12 @@ export class TacticalRadar {
     ctx.save();
     ctx.beginPath();
     ctx.arc(c, c, RADAR_RADIUS, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(7, 22, 30, 0.88)';
+    ctx.fillStyle = 'rgba(6, 18, 25, 0.92)';
     ctx.fill();
     ctx.clip();
 
     // Range rings (6m & 12m) + crosshairs
-    ctx.strokeStyle = 'rgba(138, 184, 182, 0.13)';
+    ctx.strokeStyle = 'rgba(138, 184, 182, 0.12)';
     ctx.lineWidth = 1;
     for (const meters of [6, 12]) {
       ctx.beginPath();
@@ -354,8 +430,8 @@ export class TacticalRadar {
     const halfFov = (40 * Math.PI) / 180;
     const coneLen = RADAR_RADIUS;
     const grad = ctx.createRadialGradient(c, c, 4, c, c, coneLen);
-    grad.addColorStop(0, 'rgba(111, 211, 198, 0.22)');
-    grad.addColorStop(1, 'rgba(111, 211, 198, 0.02)');
+    grad.addColorStop(0, 'rgba(111, 211, 198, 0.20)');
+    grad.addColorStop(1, 'rgba(111, 211, 198, 0.01)');
     ctx.beginPath();
     ctx.moveTo(c, c);
     ctx.arc(c, c, coneLen, -Math.PI * 0.5 - halfFov, -Math.PI * 0.5 + halfFov);
@@ -371,110 +447,135 @@ export class TacticalRadar {
       ctx.moveTo(pts[0]![0], pts[0]![1]);
       for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j]![0], pts[j]![1]);
       ctx.closePath();
-      ctx.fillStyle = w.lowCover ? 'rgba(56, 94, 106, 0.72)' : 'rgba(33, 62, 74, 0.92)';
+      ctx.fillStyle = w.lowCover ? 'rgba(54, 92, 104, 0.72)' : 'rgba(31, 59, 71, 0.94)';
       ctx.fill();
-      ctx.strokeStyle = w.lowCover ? 'rgba(134, 189, 191, 0.48)' : 'rgba(125, 173, 177, 0.34)';
+      ctx.strokeStyle = w.lowCover ? 'rgba(134, 189, 191, 0.45)' : 'rgba(125, 173, 177, 0.32)';
       ctx.lineWidth = 1;
       ctx.stroke();
     }
 
-    // Relay Beacon Site Zone
+    // Relay Beacon Site Zone (terrain-anchored)
     ctx.save();
     ctx.beginPath();
     ctx.arc(snap.site.x, snap.site.y, snap.site.radiusPx, 0, Math.PI * 2);
     ctx.fillStyle = snap.site.planted
-      ? snap.site.urgent ? 'rgba(255, 118, 74, 0.28)' : 'rgba(246, 186, 99, 0.22)'
+      ? snap.site.urgent ? 'rgba(255, 118, 74, 0.24)' : 'rgba(246, 186, 99, 0.18)'
       : 'rgba(246, 186, 99, 0.10)';
     ctx.fill();
     ctx.setLineDash([3, 2]);
-    ctx.strokeStyle = snap.site.planted ? '#ffb35c' : 'rgba(246, 188, 102, 0.68)';
-    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = snap.site.planted ? 'rgba(255, 179, 92, 0.78)' : 'rgba(246, 188, 102, 0.48)';
+    ctx.lineWidth = 1.15;
     ctx.stroke();
     ctx.restore();
 
-    // Active Smokes & Recon Pulses
+    // Active Smokes & Compact Recon Sonar Emitter Pips (cleanly contained inside radar interior)
     for (let i = 0; i < snap.utilities.length; i++) {
       const u = snap.utilities[i]!;
       ctx.save();
-      ctx.beginPath();
-      ctx.arc(u.x, u.y, Math.max(2, u.radiusPx), 0, Math.PI * 2);
       if (u.kind === 'smoke') {
+        const sr = Math.min(11.5, Math.max(3, u.radiusPx));
+        ctx.beginPath();
+        ctx.arc(u.x, u.y, sr, 0, Math.PI * 2);
         ctx.fillStyle = u.ally
-          ? `rgba(148, 206, 208, ${(0.34 * u.opacity).toFixed(3)})`
-          : `rgba(212, 185, 158, ${(0.34 * u.opacity).toFixed(3)})`;
+          ? `rgba(148, 206, 208, ${(0.11 * u.opacity).toFixed(3)})`
+          : `rgba(212, 185, 158, ${(0.11 * u.opacity).toFixed(3)})`;
         ctx.fill();
+        ctx.setLineDash([3, 2]);
         ctx.strokeStyle = u.ally
-          ? `rgba(111, 211, 198, ${(0.82 * u.opacity).toFixed(3)})`
-          : `rgba(237, 188, 120, ${(0.82 * u.opacity).toFixed(3)})`;
-        ctx.lineWidth = 1.2;
+          ? `rgba(111, 211, 198, ${(0.40 * u.opacity).toFixed(3)})`
+          : `rgba(237, 188, 120, ${(0.40 * u.opacity).toFixed(3)})`;
+        ctx.lineWidth = 1.0;
         ctx.stroke();
       } else {
+        // Compact sonar beacon emitter ring (never spans or clips at the outer bezel)
+        ctx.beginPath();
+        ctx.arc(u.x, u.y, 7.5, 0, Math.PI * 2);
         ctx.strokeStyle = u.ally
-          ? `rgba(92, 224, 210, ${u.opacity.toFixed(3)})`
-          : `rgba(244, 140, 86, ${u.opacity.toFixed(3)})`;
-        ctx.lineWidth = 1.4;
+          ? `rgba(92, 224, 210, ${(0.52 * u.opacity).toFixed(3)})`
+          : `rgba(244, 140, 86, ${(0.52 * u.opacity).toFixed(3)})`;
+        ctx.lineWidth = 1.1;
         ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(u.x, u.y, 2.2, 0, Math.PI * 2);
+        ctx.fillStyle = u.ally ? '#6fd3c6' : '#f48c56';
+        ctx.fill();
       }
       ctx.restore();
     }
 
-    // Planted or Dropped Beacon Diamond
-    if (snap.droppedBomb) {
-      const b = snap.droppedBomb;
-      const pulse = state.bomb.planted
-        ? 4.2 + Math.sin((state.time / SECOND) * (snap.site.urgent ? 14 : 7)) * 1.3
-        : 3.6;
-      ctx.save();
-      ctx.translate(b.x, b.y);
-      ctx.rotate(Math.PI * 0.25);
-      ctx.fillStyle = state.bomb.planted ? '#ff9f43' : '#ffd27d';
-      ctx.fillRect(-pulse * 0.5, -pulse * 0.5, pulse, pulse);
-      ctx.restore();
+    // Build unified icon list (bomb + contacts) with center-arrow & North-badge repulsion
+    const rawIcons: Array<{ x: number; y: number }> = [];
+    if (snap.droppedBomb) rawIcons.push({ x: snap.droppedBomb.x, y: snap.droppedBomb.y });
+    for (let i = 0; i < snap.contacts.length; i++) {
+      rawIcons.push({ x: snap.contacts[i]!.x, y: snap.contacts[i]!.y });
     }
+    const fixedAvoid = [
+      { x: c, y: c, radius: 10.5 },
+      { x: snap.north.x, y: snap.north.y, radius: 14.5 },
+    ];
+    const drawPositions = declusterRadarIcons(rawIcons, c, RADAR_SAFE_ICON_RADIUS, 12.2, fixedAvoid);
+    let posCursor = 0;
+    const bombDrawPos = snap.droppedBomb ? drawPositions[posCursor++]! : null;
 
-    // Teammates & Fog-of-War Enemy Contacts
+    // Teammates & Fog-of-War Enemy Contacts (drawn with crisp dark obsidian halos)
     for (let i = 0; i < snap.contacts.length; i++) {
       const ct = snap.contacts[i]!;
+      const dp = drawPositions[posCursor++]!;
       ctx.save();
-      ctx.translate(ct.x, ct.y);
+      ctx.translate(dp.x, dp.y);
       if (ct.kind === 'ally') {
         ctx.rotate(ct.heading);
         ctx.beginPath();
-        ctx.moveTo(0, -4.5);
-        ctx.lineTo(3.4, 3.4);
-        ctx.lineTo(0, 1.8);
-        ctx.lineTo(-3.4, 3.4);
+        ctx.moveTo(0, -4.4);
+        ctx.lineTo(3.3, 3.2);
+        ctx.lineTo(0, 1.7);
+        ctx.lineTo(-3.3, 3.2);
         ctx.closePath();
-        ctx.fillStyle = '#6fd3c6';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#051117';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        ctx.fillStyle = ct.carrier ? '#ffd98e' : '#6fd3c6';
         ctx.fill();
-        if (ct.carrier) {
-          ctx.beginPath();
-          ctx.arc(0, 0, 5.8, 0, Math.PI * 2);
-          ctx.strokeStyle = '#f6bc66';
-          ctx.lineWidth = 1.3;
-          ctx.stroke();
-        }
       } else if (ct.kind === 'enemy-los') {
         ctx.rotate(Math.PI * 0.25);
-        ctx.fillStyle = '#ff6352';
-        ctx.fillRect(-3.2, -3.2, 6.4, 6.4);
-        ctx.strokeStyle = '#ffe3dc';
-        ctx.lineWidth = 0.9;
-        ctx.strokeRect(-3.2, -3.2, 6.4, 6.4);
+        ctx.fillStyle = '#051117';
+        ctx.fillRect(-4.1, -4.1, 8.2, 8.2);
+        ctx.fillStyle = '#ff5c4a';
+        ctx.fillRect(-3.0, -3.0, 6.0, 6.0);
+        ctx.strokeStyle = '#ffe6df';
+        ctx.lineWidth = 0.85;
+        ctx.strokeRect(-3.0, -3.0, 6.0, 6.0);
       } else if (ct.kind === 'enemy-recon') {
         ctx.rotate(Math.PI * 0.25);
-        ctx.fillStyle = '#ff9e44';
-        ctx.fillRect(-3.0, -3.0, 6.0, 6.0);
-        ctx.strokeStyle = 'rgba(255, 198, 128, 0.85)';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(-4.8, -4.8, 9.6, 9.6);
+        ctx.fillStyle = '#051117';
+        ctx.fillRect(-3.9, -3.9, 7.8, 7.8);
+        ctx.fillStyle = '#ff9c3d';
+        ctx.fillRect(-2.8, -2.8, 5.6, 5.6);
       } else {
         ctx.beginPath();
-        ctx.arc(0, 0, 4.8, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(255, 168, 96, 0.82)';
+        ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255, 174, 102, 0.85)';
         ctx.lineWidth = 1.4;
         ctx.stroke();
       }
+      ctx.restore();
+    }
+
+    // Planted or Dropped Beacon Badge (drawn on top with high-contrast square/crosshair badge)
+    if (bombDrawPos) {
+      const pulse = state.bomb.planted
+        ? 6.4 + Math.sin((state.time / SECOND) * (snap.site.urgent ? 14 : 7)) * 0.9
+        : 5.4;
+      ctx.save();
+      ctx.translate(bombDrawPos.x, bombDrawPos.y);
+      ctx.fillStyle = '#051117';
+      ctx.fillRect(-pulse * 0.5 - 1.2, -pulse * 0.5 - 1.2, pulse + 2.4, pulse + 2.4);
+      ctx.fillStyle = state.bomb.planted ? (snap.site.urgent ? '#ff6a4d' : '#ffad42') : '#ffd67e';
+      ctx.fillRect(-pulse * 0.5, -pulse * 0.5, pulse, pulse);
+      ctx.strokeStyle = '#fff5df';
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(-pulse * 0.5, -pulse * 0.5, pulse, pulse);
       ctx.restore();
     }
 
@@ -488,7 +589,11 @@ export class TacticalRadar {
       ctx.lineTo(0, 1.8);
       ctx.lineTo(-3.8, 3.8);
       ctx.closePath();
-      ctx.fillStyle = '#fff8ea';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#051117';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.fillStyle = '#fff9ed';
       ctx.fill();
       ctx.restore();
     }
@@ -498,17 +603,20 @@ export class TacticalRadar {
     // Outer metallic tactical bezel ring
     ctx.beginPath();
     ctx.arc(c, c, RADAR_RADIUS, 0, Math.PI * 2);
-    ctx.strokeStyle = snap.site.planted ? 'rgba(246, 172, 92, 0.62)' : 'rgba(157, 195, 189, 0.36)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = snap.site.planted ? 'rgba(246, 176, 96, 0.72)' : 'rgba(157, 195, 189, 0.42)';
+    ctx.lineWidth = 1.6;
     ctx.stroke();
 
     // North ('N') Compass Pip
     ctx.save();
-    ctx.fillStyle = '#091a22';
+    ctx.fillStyle = '#07171f';
     ctx.beginPath();
     ctx.arc(snap.north.x, snap.north.y, 6.5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#edbc78';
+    ctx.strokeStyle = 'rgba(237, 188, 120, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#f2c784';
     ctx.font = '700 8px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

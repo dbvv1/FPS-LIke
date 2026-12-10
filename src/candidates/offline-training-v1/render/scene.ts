@@ -10,7 +10,7 @@ import { ArtStandards, artEnabled, type ArtSlot } from './art-standards.js';
 import { KIT, environmentEnabled, makeKitWall, kitTexture, floorPixels, kitBudget, createWallGrime, courtyardFaces, wallGrimeGeometry, wallSeamGeometry, mergeBoxSpecs } from './environment-kit.js';
 import { groundLevels, groundUV, createGroundSurface } from './ground.js';
 import { YARD, wallStrip } from './yard.js';
-import { BallisticVfx, createVolumetricSmokeMaterial, Feedback, writeUtilityVisuals, type ActorReaction, type ShotEffect, type TacticalVisuals } from './feedback.js';
+import { BallisticVfx, createVolumetricSmokeMaterial, createSonarDomeMaterial, Feedback, writeUtilityVisuals, type ActorReaction, type ShotEffect, type TacticalVisuals } from './feedback.js';
 import { targetTriangles, writeTargetGeometry, targetColor } from './target.js';
 import { MAP } from '../content/map.js';
 import { type Actor, type GameState } from '../sim/types.js';
@@ -52,8 +52,8 @@ export class View {
   private feedback = new Feedback();
   private ballistics!: BallisticVfx;
   private impacts: THREE.Mesh[] = [];
-  private smokes: { group: THREE.Group; shell: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>; core: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> }[] = [];
-  private recons: { group: THREE.Group; body: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>; ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> }[] = [];
+  private smokes: { group: THREE.Group; shell: THREE.Mesh<THREE.IcosahedronGeometry, THREE.ShaderMaterial>; core: THREE.Mesh<THREE.IcosahedronGeometry, THREE.ShaderMaterial> }[] = [];
+  private recons: { group: THREE.Group; body: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>; ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>; dome: THREE.Mesh<THREE.IcosahedronGeometry, THREE.ShaderMaterial> }[] = [];
   private revealMarkers: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>[] = [];
   private smokeVeil: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> | null = null;
   private actors = new Map<string, THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>>();
@@ -299,14 +299,13 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     group.visible = false;
     group.userData.lightingCue = true;
     const shell = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 24, 18),
-      createVolumetricSmokeMaterial(),
+      new THREE.IcosahedronGeometry(1, 4),
+      createVolumetricSmokeMaterial(1.08),
     );
     const core = new THREE.Mesh(
-      new THREE.SphereGeometry(0.75, 16, 12),
-      new THREE.MeshBasicMaterial({ color: 0x92aeb2, transparent: true, opacity: 0.94, side: THREE.DoubleSide, depthWrite: true }),
+      new THREE.IcosahedronGeometry(0.78, 3),
+      createVolumetricSmokeMaterial(1.72),
     );
-    core.material.toneMapped = false;
     shell.userData.noShadow = true; core.userData.noShadow = true;
     group.add(core, shell); this.scene.add(group);
     this.geometries.add(shell.geometry); this.geometries.add(core.geometry);
@@ -317,18 +316,19 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
     const group = new THREE.Group();
     group.visible = false;
     group.userData.lightingCue = true;
-    const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), new THREE.MeshBasicMaterial({ color: 0x5ce0d2 }));
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.93, 1.0, 36), new THREE.MeshBasicMaterial({ color: 0x5ce0d2, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }));
+    const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), new THREE.MeshBasicMaterial({ color: 0x5ce0d2 }));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.0, 48), new THREE.MeshBasicMaterial({ color: 0x5ce0d2, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false }));
+    const dome = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 3), createSonarDomeMaterial());
     body.material.toneMapped = false; ring.material.toneMapped = false;
     ring.rotation.x = -Math.PI / 2;
-    body.userData.noShadow = true; ring.userData.noShadow = true;
-    group.add(body, ring); this.scene.add(group);
-    this.geometries.add(body.geometry); this.geometries.add(ring.geometry);
-    this.materials.add(body.material); this.materials.add(ring.material);
-    this.recons.push({ group, body, ring });
+    body.userData.noShadow = true; ring.userData.noShadow = true; dome.userData.noShadow = true;
+    group.add(body, ring, dome); this.scene.add(group);
+    this.geometries.add(body.geometry); this.geometries.add(ring.geometry); this.geometries.add(dome.geometry);
+    this.materials.add(body.material); this.materials.add(ring.material); this.materials.add(dome.material);
+    this.recons.push({ group, body, ring, dome });
   }
   private allocateRevealMarker() {
-    const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), new THREE.MeshBasicMaterial({ color: 0xff9e57, transparent: true, opacity: 0.92, depthTest: false, depthWrite: false }));
+    const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), new THREE.MeshBasicMaterial({ color: 0xffa652, transparent: true, opacity: 0.9, depthTest: true, depthWrite: false }));
     marker.material.toneMapped = false;
     marker.visible = false;
     marker.renderOrder = 990;
@@ -559,20 +559,25 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
       item.group.position.set(s.center.x, s.center.y, -s.center.z);
       item.group.scale.setScalar(Math.max(0.06, s.radius * s.scale));
       const uniforms = item.shell.material.uniforms;
-      uniforms['uTime']!.value = simSeconds + s.id * 1.73;
-      uniforms['uOpacity']!.value = s.opacity;
+      const coreUniforms = item.core.material.uniforms;
+      const tVal = simSeconds + s.id * 1.73;
+      uniforms['uTime']!.value = tVal;
+      uniforms['uOpacity']!.value = Math.min(0.94, s.opacity * 1.05);
+      coreUniforms['uTime']!.value = tVal * 0.92 + 0.6;
+      coreUniforms['uOpacity']!.value = Math.min(0.98, s.opacity * 1.14);
       const tint = uniforms['uTint']!.value as THREE.Vector3;
       const shade = uniforms['uShade']!.value as THREE.Vector3;
+      const cTint = coreUniforms['uTint']!.value as THREE.Vector3;
+      const cShade = coreUniforms['uShade']!.value as THREE.Vector3;
       if (s.ally) {
-        tint.set(0.79, 0.88, 0.89);
-        shade.set(0.48, 0.61, 0.64);
+        tint.set(0.80, 0.88, 0.89);
+        shade.set(0.45, 0.57, 0.61);
       } else {
-        tint.set(0.86, 0.81, 0.76);
-        shade.set(0.56, 0.51, 0.47);
+        tint.set(0.86, 0.82, 0.77);
+        shade.set(0.52, 0.48, 0.45);
       }
-      if (s.ally) item.core.material.color.setRGB(0.58, 0.70, 0.72);
-      else item.core.material.color.setRGB(0.68, 0.63, 0.58);
-      item.core.material.opacity = Math.min(0.96, s.opacity * 1.1);
+      cTint.copy(tint);
+      cShade.copy(shade);
       item.core.visible = s.active;
     }
     if (tactical.insideSmokeAlpha > 0.01) {
@@ -602,19 +607,29 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.8);
       const r = tactical.recons[i];
       item.group.visible = !!r;
       if (!r) continue;
+      const domeColor = item.dome.material.uniforms['uColor']!.value as THREE.Vector3;
       if (r.ally) {
         item.body.material.color.setRGB(0.36, 0.88, 0.82);
         item.ring.material.color.setRGB(0.36, 0.88, 0.82);
+        domeColor.set(0.36, 0.88, 0.82);
       } else {
         item.body.material.color.setRGB(0.96, 0.55, 0.34);
         item.ring.material.color.setRGB(0.96, 0.55, 0.34);
+        domeColor.set(0.96, 0.55, 0.34);
       }
       item.body.position.set(r.center.x, r.center.y, -r.center.z);
       item.body.rotation.y = state.time * 0.00004;
-      item.ring.visible = r.active && r.pulseOpacity > 0.01;
+      const pulseVis = r.active && r.pulseOpacity > 0.01;
+      const rad = Math.max(0.2, r.pulseRadius);
+      item.ring.visible = pulseVis;
       item.ring.position.set(r.position.x, 0.035, -r.position.z);
-      item.ring.scale.setScalar(Math.max(0.2, r.pulseRadius));
-      item.ring.material.opacity = r.pulseOpacity;
+      item.ring.scale.setScalar(rad);
+      item.ring.material.opacity = Math.min(0.85, r.pulseOpacity * 1.25);
+      item.dome.visible = pulseVis;
+      item.dome.position.set(r.position.x, 0.02, -r.position.z);
+      item.dome.scale.setScalar(rad);
+      item.dome.material.uniforms['uTime']!.value = simSeconds;
+      item.dome.material.uniforms['uOpacity']!.value = r.pulseOpacity;
     }
 
     while (this.revealMarkers.length < tactical.revealedActors.length) {

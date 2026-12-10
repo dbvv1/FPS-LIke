@@ -4,10 +4,15 @@ import { Game } from '../../src/candidates/offline-training-v1/sim/game.js';
 import { eye } from '../../src/candidates/offline-training-v1/sim/physics.js';
 import { aimUtilityThrow } from '../../src/candidates/offline-training-v1/sim/utility.js';
 import {
+  RADAR_SAFE_ICON_RADIUS,
   RADAR_SIZE,
   buildRadarSnapshot,
+  declusterRadarIcons,
   projectToRadar,
 } from '../../src/candidates/offline-training-v1/ui/tactical-radar.js';
+import {
+  buildSpatialHudMarkers,
+} from '../../src/candidates/offline-training-v1/ui/spatial-markers.js';
 import {
   computeKillfeed,
   computeRadioCallouts,
@@ -161,6 +166,60 @@ test('directional threat arcs, headshot killfeed, and squad radio callouts deriv
     const callouts = computeRadioCallouts(afterKill, p2);
     assert.ok(callouts.some(c => c.text.includes('封烟已展开')), 'friendly smoke activation triggers squad radio callout');
     assert.equal(JSON.stringify(snap), before, 'earlier GameState snapshot remained completely untouched');
+  } finally {
+    game.dispose();
+  }
+});
+
+test('radar icon de-clustering keeps top-edge contacts inside safe radius without bezel truncation or overlap', () => {
+  const center = RADAR_SIZE * 0.5;
+  const topEdge = { x: center, y: center - RADAR_SAFE_ICON_RADIUS };
+  const separated = declusterRadarIcons([topEdge, topEdge, topEdge, topEdge]);
+  assert.equal(separated.length, 4);
+  for (let i = 0; i < separated.length; i++) {
+    const p = separated[i]!;
+    const distFromCenter = Math.hypot(p.x - center, p.y - center);
+    assert.ok(distFromCenter <= RADAR_SAFE_ICON_RADIUS + 1e-6, `icon ${i} remains inside safe bezel margin`);
+    for (let j = i + 1; j < separated.length; j++) {
+      const q = separated[j]!;
+      const pairDist = Math.hypot(p.x - q.x, p.y - q.y);
+      assert.ok(pairDist >= 9.0, `icons ${i} and ${j} separate cleanly (${pairDist.toFixed(2)}px)`);
+    }
+  }
+});
+
+test('3D spatial HUD markers scale perspective Recon brackets by depth, track planted beacon, and never leak unrevealed enemies', async () => {
+  const game = await Game.create(13, [
+    { id: 'player', team: 'amber', position: { x: 0, y: 0, z: -10 } },
+    { id: 'blue-near', team: 'blue', position: { x: -1.2, y: 0, z: -2 } },
+    { id: 'blue-far', team: 'blue', position: { x: 1.5, y: 0, z: 10 } },
+    { id: 'blue-secret', team: 'blue', position: { x: 0, y: 0, z: 4 } },
+  ], {}, { formation: 'squads-v1', utility: 'tactical-v1' });
+  try {
+    const state = game.state;
+    const player = state.actors.find(a => a.id === 'player')!;
+    const obsNone = { enemies: [], revealedEnemies: [], sounds: [] };
+    const emptySnap = buildSpatialHudMarkers(state, player, 0, 0, 1365, 900, obsNone as never);
+    assert.equal(emptySnap.reconBrackets.length, 0, 'zero brackets emitted when no enemies are recon-revealed');
+    assert.equal(emptySnap.plantedBeacon, null);
+
+    const nearActor = state.actors.find(a => a.id === 'blue-near')!;
+    const farActor = state.actors.find(a => a.id === 'blue-far')!;
+    const obsRecon = { enemies: [], revealedEnemies: [nearActor, farActor], sounds: [] };
+    state.bomb = {
+      planted: true,
+      carrier: null,
+      position: { x: 0, y: 0, z: 10 },
+      explodeAt: state.time + 8_000,
+    };
+    const activeSnap = buildSpatialHudMarkers(state, player, 0, 0, 1365, 900, obsRecon as never);
+    assert.equal(activeSnap.reconBrackets.length, 2, 'only recon-revealed enemies get brackets (blue-secret remains hidden)');
+    const nearB = activeSnap.reconBrackets.find(b => b.id === 'blue-near')!;
+    const farB = activeSnap.reconBrackets.find(b => b.id === 'blue-far')!;
+    assert.ok(nearB.height > farB.height * 1.6, `near target (${nearB.height}px) scales larger than far target (${farB.height}px)`);
+    assert.ok(nearB.distanceMeters < farB.distanceMeters);
+    assert.ok(activeSnap.plantedBeacon, 'planted Relay Beacon emits spatial locator tag');
+    assert.equal(activeSnap.plantedBeacon!.urgent, true);
   } finally {
     game.dispose();
   }
