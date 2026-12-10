@@ -102,7 +102,7 @@ async function restart() {
     if (startupCancelled) { replacement.dispose(); return; }
     replacing = true; const previous = game; game = replacement; previous.dispose(); previousState = null; invalidateTickCache(); match?.reset(); if (squads) bots = squadBots(hud.difficulty, 1, nav); else bot = new Bot('bot', hud.difficulty, 0x85ebca6a, nav);
     const fresh = cachedState = game.state, local = player(fresh);
-    controls.reset(local); view.reset(); sound.reset(); hud.reset(); hud.menu(true, fresh, local);
+    controls.reset(local); view.reset(); sound.reset(); hud.reset(); (hud as { resetMatch?: () => void }).resetMatch?.(); hud.menu(true, fresh, local);
   } catch (error) {
     if (!startupCancelled) {
       if (replacing) fail(error);
@@ -266,6 +266,14 @@ try {
   controls.reset(player(cachedState));
   document.getElementById('pause-button')!.onclick = () => { if (startupCancelled) return; resultRevealAt = null; debugDirty = true; controls.pause(); const current = cachedState ?? (cachedState = game.state); hud.menu(true, current, player(current)); };
   window.addEventListener('resize', () => view.resize(), { signal: clientEvents.signal });
+  const setScoreboard = (visible: boolean) => (hud as { setScoreboardVisible?: (v: boolean) => void }).setScoreboardVisible?.(visible);
+  window.addEventListener('keydown', event => {
+    if (event.code !== 'Tab' || !running || !controls.locked) return;
+    event.preventDefault();
+    setScoreboard(true);
+  }, { signal: clientEvents.signal });
+  window.addEventListener('keyup', event => { if (event.code === 'Tab') setScoreboard(false); }, { signal: clientEvents.signal });
+  window.addEventListener('blur', () => setScoreboard(false), { signal: clientEvents.signal });
   ready = true; invalidateTickCache(); const initial = cachedState = game.state; hud.setBusy(false); hud.menu(true, initial, player(initial));
   if (view.backend === 'canvas2d-cpu') hud.message('此浏览器未启用 WebGL2，已使用 CPU 场景。操作和对局规则相同，3D 画面仍需另验。');
   // Read-only observability for smoke tests; no command injection or simulation mutation.

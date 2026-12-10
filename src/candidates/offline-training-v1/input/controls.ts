@@ -16,6 +16,7 @@ export class Controls {
   private requestPending = false;
   private promisePending = false;
   private rawAttempt = false;
+  private rawFallbackErrorsToIgnore = 0;
   private pointerDownWhileUnlocked = false;
   private unlockedPressEvent: Event | null = null;
   private hasEverLocked = false;
@@ -73,6 +74,7 @@ export class Controls {
         if (wasLocked) this.changed(false);
       } else {
         this.requestPending = false;
+        this.rawFallbackErrorsToIgnore = 0;
         this.error('');
         if (!wasLocked) {
           this.lastLockAcquiredAt = performance.now();
@@ -84,6 +86,10 @@ export class Controls {
     }, { signal });
     document.addEventListener('pointerlockerror', () => {
       if (lockOwners.get(canvas) !== this.ownerToken) return;
+      if (this.rawFallbackErrorsToIgnore > 0) {
+        this.rawFallbackErrorsToIgnore--;
+        return;
+      }
       // Isolate raw-input fallback error events while a promise-based request or raw attempt is settling.
       if (this.requestPending && !this.locked && !this.promisePending && !this.rawAttempt) {
         this.requestPending = false;
@@ -203,6 +209,7 @@ export class Controls {
       if (generation !== this.lockGeneration || this.abort.signal.aborted) return;
       if (error instanceof DOMException && error.name === 'NotSupportedError') {
         this.requestPending = true;
+        this.rawFallbackErrorsToIgnore++;
         try {
           try { await this.callPointerLock(); }
           finally { if (generation === this.lockGeneration) this.promisePending = false; }
@@ -295,6 +302,7 @@ export class Controls {
   }
   pause() {
     this.requestPending = false; this.promisePending = false; this.rawAttempt = false;
+    this.rawFallbackErrorsToIgnore = 0;
     this.lockGeneration++;
     if (this.hasEverLocked) this.wasUnlockedMidSession = true;
     this.cancelReentryShield();

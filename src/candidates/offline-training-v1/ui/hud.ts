@@ -9,19 +9,23 @@ import { SECOND, type Actor, type GameState } from '../sim/types.js';
 import { TacticalRadar } from './tactical-radar.js';
 import { CombatFeedHud } from './combat-feed.js';
 import { crosshairSpreadPx, teamRosterStatus } from './combat-hud.js';
+import { ScoreboardTracker, roundBannerCopy } from './scoreboard.js';
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 export class Hud {
   private lastHp = 100;
   private round = 0;
   private radar: TacticalRadar;
   private combatFeed: CombatFeedHud;
+  private scoreboard = new ScoreboardTracker();
+  private scoreboardVisible = false;
+  private scoreboardSig = '';
   private lastState: GameState | null = null;
   private lastPlayer: Actor | null = null;
   private lastObserved: Observation | null = null;
   private lastYaw = 0;
   private rosterSig = '';
   constructor(private onStart: () => void, private onNext: () => void, private onRestart: () => void, private onMute: (on: boolean) => void, sensitivity: MouseSensitivity) {
-    element('hud').innerHTML = `<header class="topbar"><div class="brand">RELAY <b>YARD</b><span>单点攻防 / ORIGINAL FPS</span></div><div class="score"><div id="roster-amber" class="roster amber" aria-label="琥珀队存活"></div><b id="score-a">0</b><span id="round">回合 01</span><b id="score-d">0</b><div id="roster-blue" class="roster blue" aria-label="青蓝队存活"></div></div><button id="pause-button" title="暂停 (Esc)">Ⅱ</button></header><aside class="radar-panel" id="radar-panel" aria-hidden="true"><canvas id="tactical-radar" width="168" height="168"></canvas><div class="radar-caption"><span id="radar-zone">南侧部署区</span><em id="radar-intel">TAC-MAP</em></div></aside><div id="radio-feed" class="radio-feed" aria-hidden="true"></div><div id="killfeed" class="killfeed" aria-hidden="true"></div><div class="objective"><span id="side">进攻</span><b id="timer">01:10</b><p id="goal">推进至信标区域 · 按住 E 安放</p></div><canvas id="threat-canvas" width="156" height="156" aria-hidden="true"></canvas><div id="crosshair"><i></i><i></i><i></i><i></i><span></span></div><div id="hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div id="shot-result" aria-live="off"></div><div id="hurt"></div><div id="interaction" hidden><span id="interaction-label"></span><progress id="progress" max="1" value="0"></progress></div><footer class="bottom"><div class="health"><span>生命</span><b id="hp">100</b><div><i id="hp-bar"></i></div></div><div class="center-hud"><div class="utility-bar" id="utility-bar"><div class="utility-slot" id="utility-smoke"><kbd>Q</kbd><span>烟雾</span><b id="utility-smoke-count">1</b><em id="utility-smoke-state">就绪</em></div><div class="utility-slot" id="utility-recon"><kbd>C</kbd><span>侦察</span><b id="utility-recon-count">1</b><em id="utility-recon-state">就绪</em></div></div><div class="hint" id="hint">WASD 移动 · V 冲刺 · Shift 静步 · Ctrl 蹲伏 · Q 烟雾 · C 侦察<br>鼠标射击 · R 换弹 · 1 / 2 切枪 · E 安放/拆除 · Esc 暂停</div></div><div class="ammo"><div id="weapon-slots"><span id="slot-rifle"><b>1</b> RX-24</span><span id="slot-pistol"><b>2</b> PX-10</span></div><span id="weapon">RX-24 / 步枪</span><b id="ammo">24 <small>/ 72</small></b><em id="reload"></em><progress id="reload-progress" max="1" value="0" hidden></progress></div></footer>`;
+    element('hud').innerHTML = `<header class="topbar"><div class="brand">RELAY <b>YARD</b><span>单点攻防 / ORIGINAL FPS</span></div><div class="score"><div id="roster-amber" class="roster amber" aria-label="琥珀队存活"></div><b id="score-a">0</b><span id="round">回合 01</span><b id="score-d">0</b><div id="roster-blue" class="roster blue" aria-label="青蓝队存活"></div></div><button id="pause-button" title="暂停 (Esc)">Ⅱ</button></header><aside class="radar-panel" id="radar-panel" aria-hidden="true"><canvas id="tactical-radar" width="168" height="168"></canvas><div class="radar-caption"><span id="radar-zone">南侧部署区</span><em id="radar-intel">TAC-MAP</em></div></aside><div id="radio-feed" class="radio-feed" aria-hidden="true"></div><div id="killfeed" class="killfeed" aria-hidden="true"></div><div class="objective"><span id="side">进攻</span><b id="timer">01:10</b><p id="goal">推进至信标区域 · 按住 E 安放</p></div><div id="round-banner" hidden aria-live="polite"><b id="round-banner-title"></b><span id="round-banner-detail"></span></div><section id="scoreboard" hidden aria-label="对局记分板"></section><canvas id="threat-canvas" width="156" height="156" aria-hidden="true"></canvas><div id="crosshair"><i></i><i></i><i></i><i></i><span></span></div><div id="hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div id="shot-result" aria-live="off"></div><div id="hurt"></div><div id="low-hp-vignette" aria-hidden="true"></div><div id="interaction" hidden><span id="interaction-label"></span><progress id="progress" max="1" value="0"></progress></div><footer class="bottom"><div class="health"><span>生命</span><b id="hp">100</b><div><i id="hp-bar"></i></div></div><div class="center-hud"><div class="utility-bar" id="utility-bar"><div class="utility-slot" id="utility-smoke"><kbd>Q</kbd><span>烟雾</span><b id="utility-smoke-count">1</b><em id="utility-smoke-state">就绪</em></div><div class="utility-slot" id="utility-recon"><kbd>C</kbd><span>侦察</span><b id="utility-recon-count">1</b><em id="utility-recon-state">就绪</em></div></div><div class="hint" id="hint">WASD 移动 · V 冲刺 · Shift 静步 · Ctrl 蹲伏 · Q 烟雾 · C 侦察<br>鼠标射击 · R 换弹 · 1 / 2 切枪 · E 安放/拆除 · Tab 记分板 · Esc 暂停</div></div><div class="ammo"><div id="weapon-slots"><span id="slot-rifle"><b>1</b> RX-24</span><span id="slot-pistol"><b>2</b> PX-10</span></div><span id="weapon">RX-24 / 步枪</span><b id="ammo">24 <small>/ 72</small></b><em id="reload"></em><progress id="reload-progress" max="1" value="0" hidden></progress></div></footer>`;
     element('menu').innerHTML = `<div class="intro"><p class="eyebrow">FPS-LIKE · LOCAL PROTOTYPE</p><h1>RELAY<br><span>YARD.</span></h1><p class="subtitle">三条路线。一个目标。<br>在中继场的掩体之间，拿下这一回合。</p><div class="features"><span>01 <b>抵近信标</b></span><span>02 <b>安放 / 拆除</b></span><span>03 <b>交替攻防</b></span></div></div><div class="menu-card"><p id="menu-kicker">训练部署</p><h2 id="menu-title">准备进入中继场</h2><p id="menu-description">你与一名机器人对抗。先清理对手，或潜入目标点安放信标。每三回合换边。</p><label class="field">机器人难度<select id="difficulty"><option value="easy">入门 · 迟缓反应</option><option value="normal">标准 · 均衡瞄准</option><option value="hard">精锐 · 快速压枪</option></select></label><p class="field-note">修改难度后点击“重新开始”生效。</p><button class="primary" id="start">进入靶场 <span>→</span></button><button class="primary" id="next" hidden>下一回合 <span>→</span></button><div class="secondary"><button id="restart">重新开始</button><label><input id="audio" type="checkbox" checked>合成音效</label></div><div id="aim-settings-host"></div><p id="lock-error" role="status"></p><p class="footnote">点击后锁定鼠标 · Esc 退出锁定并暂停<br>桌面键盘与鼠标 · 原创程序化场景</p></div><div id="diagnostics" aria-hidden="true"><pre id="debug-state" hidden></pre></div>`;
     this.radar = new TacticalRadar(element<HTMLCanvasElement>('tactical-radar'), element('radar-zone'));
     this.combatFeed = new CombatFeedHud(element<HTMLCanvasElement>('threat-canvas'), element('killfeed'), element('radio-feed'));
@@ -45,6 +49,7 @@ export class Hud {
   menu(visible: boolean, state?: GameState, player?: Actor) {
     visible = visible && element('fatal').hidden !== false; // A late unlock must not cover a fatal error.
     const menu = element<HTMLDialogElement>('menu');
+    if (visible) this.setScoreboardVisible(false);
     element('hud').classList.toggle('dimmed', visible);
     if (!visible) {
       if (menu.open) { menu.close(); element('stage').focus({preventScroll:true}); }
@@ -131,6 +136,17 @@ export class Hud {
     }
     element('goal').textContent = goalText;
     element('hp').textContent = String(player.hp); element('hp-bar').style.width = `${player.hp}%`;
+    element('hud').dataset.lowHp = alive && player.hp <= 30 ? 'true' : 'false';
+    const banner = roundBannerCopy(state, player);
+    const bannerEl = element('round-banner');
+    bannerEl.hidden = !banner;
+    if (banner) {
+      bannerEl.dataset.tone = banner.tone;
+      element('round-banner-title').textContent = banner.headline;
+      element('round-banner-detail').textContent = banner.detail;
+    }
+    this.scoreboard.observe(state);
+    if (this.scoreboardVisible) this.renderScoreboard(state, player);
 
     const charges = player.utility ?? { smoke: 1, recon: 1 };
     const utilities = state.utilities ?? [];
@@ -202,10 +218,33 @@ export class Hud {
       element<HTMLProgressElement>('progress').value = (state.time - interaction.since) / (SECOND * (interaction.kind === 'plant' ? 3 : 5));
     }
   }
+  setScoreboardVisible(visible: boolean) {
+    if (this.scoreboardVisible === visible) return;
+    this.scoreboardVisible = visible;
+    const panel = element('scoreboard');
+    panel.hidden = !visible;
+    if (visible && this.lastState && this.lastPlayer) this.renderScoreboard(this.lastState, this.lastPlayer);
+  }
+  private renderScoreboard(state: GameState, player: Actor) {
+    const snap = this.scoreboard.snapshot(state, player);
+    const sig = JSON.stringify(snap);
+    if (sig === this.scoreboardSig) return;
+    this.scoreboardSig = sig;
+    const renderRows = (rows: typeof snap.amber) => rows.map(r => `<tr class="${r.isPlayer ? 'self' : ''}${r.alive ? '' : ' dead'}"><td>${r.name}${r.hasBomb ? '<span class="sb-tag">信标</span>' : ''}</td><td>${r.kills}</td><td>${r.deaths}</td><td>${r.headshots}</td><td>${r.hp !== null ? (r.alive ? `${r.hp}` : '0') : (r.alive ? '存活' : '阵亡')}</td></tr>`).join('');
+    element('scoreboard').innerHTML = `<div class="sb-head"><span>中继场 · 战术记分板</span><b>${snap.score.amber} : ${snap.score.blue}</b><span>第 ${snap.round} 回合</span></div><div class="sb-grid"><div class="sb-team amber"><h4><span>琥珀方</span><span>${snap.score.amber}</span></h4><table class="sb-table"><thead><tr><th>队员</th><th>击杀</th><th>阵亡</th><th>爆头</th><th>状态</th></tr></thead><tbody>${renderRows(snap.amber)}</tbody></table></div><div class="sb-team blue"><h4><span>青蓝方</span><span>${snap.score.blue}</span></h4><table class="sb-table"><thead><tr><th>队员</th><th>击杀</th><th>阵亡</th><th>爆头</th><th>状态</th></tr></thead><tbody>${renderRows(snap.blue)}</tbody></table></div></div>`;
+  }
+  resetMatch() {
+    this.scoreboard.resetMatch();
+    this.scoreboardSig = '';
+    this.setScoreboardVisible(false);
+  }
   reset() {
     this.round = 0; this.lastHp = 100;
     this.lastState = null; this.lastPlayer = null; this.lastObserved = null;
     this.rosterSig = '';
+    this.setScoreboardVisible(false);
+    element('hud').dataset.lowHp = 'false';
+    element('round-banner').hidden = true;
     this.combatFeed.reset();
     this.message('');
   }

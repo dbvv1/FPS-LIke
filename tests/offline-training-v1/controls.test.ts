@@ -399,6 +399,27 @@ test('synchronous and queued raw-input pointerlockerror events are isolated from
   } finally { controls.dispose(); env.restore(); }
 });
 
+test('late raw-input pointerlockerror arriving after fallback promise settles does not abort pointerlockchange', async () => {
+  const env = environment(), canvas = new FakeCanvas(env.document), messages: string[] = [];
+  canvas.requestPointerLock = options => {
+    canvas.calls++;
+    if (options?.unadjustedMovement) return Promise.reject(new DOMException('unsupported', 'NotSupportedError'));
+    return Promise.resolve();
+  };
+  const controls = new Controls(canvas as unknown as HTMLCanvasElement, () => {}, m => messages.push(m));
+  try {
+    await controls.lock();
+    assert.equal(canvas.calls, 2);
+    // Stale error event from the rejected raw attempt arrives after fallback promise settles, before pointerlockchange.
+    env.document.dispatchEvent(event('pointerlockerror'));
+    env.document.pointerLockElement = canvas;
+    env.document.dispatchEvent(event('pointerlockchange'));
+    assert.equal(controls.locked, true);
+    assert.equal(env.document.pointerLockElement, canvas);
+    assert.deepEqual(messages, ['']);
+  } finally { controls.dispose(); env.restore(); }
+});
+
 for (const loss of ['blur', 'visibilitychange', 'pointerlockchange'] as const) {
   test(`${loss} immediately clears held movement, walk, crouch, interact and trigger state`, async t => {
     const env = environment(), canvas = new FakeCanvas(env.document), actor = actorFixture();

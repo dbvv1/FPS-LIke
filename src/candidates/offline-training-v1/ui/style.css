@@ -82,8 +82,36 @@
 #weapon-slots span.active b{color:#ffd285}
 .objective{top:96px;padding:7px 18px 9px;background:#08161ed8;border:1px solid #c1d7d33d;border-radius:4px;box-shadow:0 6px 20px #0008;backdrop-filter:blur(4px)}
 .objective p{color:#e6f2f0;margin:6px 0 0}
-.field-note{color:#a8c2c2}
-.footnote{color:#9ab7ba!important}
+.field-note{font-size:11px;color:#b4cccc}
+.footnote{font-size:11px!important;color:#b4cccc!important}
+.brand{text-shadow:0 1px 6px #06131ad9}
+.brand span{color:#cfe2e4;text-shadow:0 1px 4px #06131ae6}
 #crosshair i,#crosshair span{box-shadow:0 0 0 1px #06131ad9,0 0 3px #000e}
-#hud.dimmed #weapon-slots,#hud.dimmed .radar-panel,#hud.dimmed .radio-feed,#hud.dimmed .killfeed,#hud.dimmed .utility-bar{opacity:0;transition:opacity .12s}
-@media(max-width:850px){.roster,#weapon-slots{display:none}}
+#hud.dimmed #crosshair,#hud.dimmed #weapon-slots,#hud.dimmed .radar-panel,#hud.dimmed .radio-feed,#hud.dimmed .killfeed,#hud.dimmed .utility-bar,#hud.dimmed #round-banner,#hud.dimmed #scoreboard{opacity:0;transition:opacity .12s}
+/* Low-HP peripheral alert vignette, round-end tactical banner, and Tab 5v5 scoreboard. */
+#low-hp-vignette{position:fixed;inset:0;pointer-events:none;opacity:0;box-shadow:inset 0 0 110px 28px #a8332488;transition:opacity .2s}
+#hud[data-low-hp=true] #low-hp-vignette{opacity:1}
+#hud[data-low-hp=true] #hp{color:#ff9078}
+#hud[data-low-hp=true] #hp-bar{background:#ff6b52}
+#round-banner{position:fixed;top:178px;left:50%;transform:translateX(-50%);padding:12px 34px;text-align:center;background:#08161ee6;border-top:2px solid #6fd3c6;border-bottom:1px solid #c1d7d333;box-shadow:0 12px 32px #0009;backdrop-filter:blur(6px);pointer-events:none;z-index:8}
+#round-banner[data-tone=loss]{border-top-color:#ff7a5c}
+#round-banner b{display:block;font-size:22px;letter-spacing:5px;color:#eff7ef;font-weight:700}
+#round-banner[data-tone=win] b{color:#7ee8d8}
+#round-banner[data-tone=loss] b{color:#ff9b82}
+#round-banner span{display:block;margin-top:5px;font-size:11px;letter-spacing:2px;color:#c7dada}
+#scoreboard{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(680px,92vw);padding:18px 20px;background:#08161eeb;border:1px solid #9ec2bc44;border-radius:4px;box-shadow:0 22px 60px #000b;backdrop-filter:blur(8px);pointer-events:none;z-index:9}
+.sb-head{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid #9ec2bc2e;font-size:11px;letter-spacing:2px;color:#b8d0ce}
+.sb-head span:last-child{text-align:right}
+.sb-head b{font-size:16px;letter-spacing:3px;color:#eff7ef;text-align:center}
+.sb-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.sb-team h4{margin:0 0 8px;font-size:11px;letter-spacing:2px;display:flex;justify-content:space-between}
+.sb-team.amber h4{color:#f6bc66}
+.sb-team.blue h4{color:#6fd3c6}
+.sb-table{width:100%;border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-nums}
+.sb-table th{font-size:9px;letter-spacing:1.2px;color:#8ba7a9;text-align:right;padding:3px 5px;border-bottom:1px solid #9ec2bc22}
+.sb-table td{padding:5px;text-align:right;color:#dce9e3;border-bottom:1px solid #9ec2bc14}
+.sb-table th:first-child,.sb-table td:first-child{text-align:left}
+.sb-table tr.self td{background:#f6bc661c;color:#fff2d6;font-weight:600}
+.sb-table tr.dead td{opacity:.48}
+.sb-tag{display:inline-block;margin-left:5px;padding:0 4px;font-size:9px;border-radius:2px;background:#f6bc6633;color:#ffd596}
+@media(max-width:850px){.roster,#weapon-slots{display:none}.sb-grid{grid-template-columns:1fr}}
