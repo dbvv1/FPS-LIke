@@ -732,6 +732,15 @@ def duplicate_uv0_to_uv1_and_pack(raw_glb: Path, out_glb: Path, tris_per_op: int
 def main() -> None:
     TMP_DIR.mkdir(parents=True, exist_ok=True)
     tris = build_scene()
+    # Triangulate all meshes before export so Blender 4.5 MikkTSpace emits TANGENT vec4 on every primitive
+    for obj in bpy.context.scene.objects:
+        if obj.type == "MESH" and obj.data and len(obj.data.polygons) > 0:
+            bm_tri = bmesh.new()
+            bm_tri.from_mesh(obj.data)
+            bmesh.ops.triangulate(bm_tri, faces=bm_tri.faces[:])
+            bm_tri.to_mesh(obj.data)
+            bm_tri.free()
+            obj.data.update()
     bpy.ops.export_scene.gltf(
         filepath=str(RAW_GLB),
         export_format="GLB",
@@ -739,7 +748,7 @@ def main() -> None:
         export_apply=False,
         export_texcoords=True,
         export_normals=True,
-        export_tangents=False,
+        export_tangents=True,
         export_materials="EXPORT",
         export_image_format="AUTO",
         export_skins=True,

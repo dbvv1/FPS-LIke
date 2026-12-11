@@ -120,8 +120,8 @@ export class View {
       this.scene.fog = new THREE.Fog(fog, this.lighting ? 46 : 32, this.lighting ? 118 : 80);
       // Sky and ground bounce only. The single sun still carries the modelling and
       // the long shadows; no second directional or broad omni light is added.
-      this.scene.add(new THREE.HemisphereLight(this.lighting?0x9ec0e6:0xb9e7ff, this.lighting?0x685d4c:0x32413b, this.lighting?0.44:2.1));
-      const sun = new THREE.DirectionalLight(this.lighting?0xffe8c4:0xffdba8, this.lighting?5.45:2.6);
+      this.scene.add(new THREE.HemisphereLight(this.lighting?0x9ec0e6:0xb9e7ff, this.lighting?0x685d4c:0x32413b, this.lighting?0.42:2.1));
+      const sun = new THREE.DirectionalLight(this.lighting?0xffe8c4:0xffdba8, this.lighting?6.05:2.6);
       // Sun from the rear-right: the west wall and north training wall keep a
       // continuous lit face, while the canopy side falls into a readable cool
       // shade instead of a single black wall.
@@ -129,7 +129,7 @@ export class View {
       this.scene.add(sun); this.scene.add(sun.target);
       if(this.lighting){
         sun.target.position.set(0, 0, -1); sun.target.updateMatrixWorld();
-        this.renderer.toneMapping=THREE.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.05;
+        this.renderer.toneMapping=THREE.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.06;
         this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFShadowMap;
         sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.radius=1.6;
         // The shadow frustum covers all three lanes & overhead portals while keeping texels crisp.
@@ -139,13 +139,13 @@ export class View {
         const unmaskedGl=String(dbgExt&&glCtx?glCtx.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL):'');
         const softwareGl=/SwiftShader|llvmpipe|Software/i.test(unmaskedGl);
         this.sky=createCourtyardSky(this.renderer,sun.position,envTex=>{
-          if(!softwareGl){this.scene.environment=envTex;this.scene.environmentIntensity=.86;}
+          if(!softwareGl){this.scene.environment=envTex;this.scene.environmentIntensity=.58;}
           this.rolesDirty=true;
         });
         this.scene.add(this.sky.mesh);
         this.geometries.add(this.sky.mesh.geometry);this.materials.add(this.sky.mesh.material);
         if(this.sky.environment&&!softwareGl){
-          this.scene.environment=this.sky.environment.texture;this.scene.environmentIntensity=.68;
+          this.scene.environment=this.sky.environment.texture;this.scene.environmentIntensity=.52;
         }
         this.post=createLightingPost(this.renderer,this.scene,this.camera);
       }

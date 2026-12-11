@@ -344,7 +344,7 @@ export class TacticalGlbAssets {
                 const isMetalOrAnodized = m.name.startsWith('RX24_');
                 const isGlove = m.name === 'TacticalGlovePBR';
                 const isSleeve = m.name === 'CombatSleeveRipstop';
-                m.envMapIntensity = isMetalOrAnodized ? 2.65 : isGlove ? 1.30 : isSleeve ? 1.05 : 1.15;
+                m.envMapIntensity = isMetalOrAnodized ? 3.45 : isGlove ? 2.15 : isSleeve ? 1.95 : 1.55;
                 if (isMetalOrAnodized && !this.fpFlashMaterials.includes(m)) {
                   this.fpFlashMaterials.push(m);
                 }

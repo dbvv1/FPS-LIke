@@ -359,6 +359,16 @@ def build_courtyard_modules() -> None:
         ("TacticalCase", bm_jb_case, mats["ArchShutter"]),
     ])
 
+    # Triangulate all meshes before export so Blender 4.5 MikkTSpace emits TANGENT vec4 on every primitive
+    for obj in bpy.context.scene.objects:
+        if obj.type == "MESH" and obj.data and len(obj.data.polygons) > 0:
+            bm_tri = bmesh.new()
+            bm_tri.from_mesh(obj.data)
+            bmesh.ops.triangulate(bm_tri, faces=bm_tri.faces[:])
+            bm_tri.to_mesh(obj.data)
+            bm_tri.free()
+            obj.data.update()
+
     RAW_GLB.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(
         filepath=str(RAW_GLB),
@@ -367,6 +377,7 @@ def build_courtyard_modules() -> None:
         export_apply=True,
         export_texcoords=True,
         export_normals=True,
+        export_tangents=True,
         export_materials="EXPORT",
         export_extras=True,
     )

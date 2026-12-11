@@ -502,6 +502,23 @@ def quantize_pack_glb(
                     bvi = _append_bv(bytes(buf_n), stride=8, target=34962, meshopt_mode="ATTRIBUTES", elem_count=len(nrms), elem_stride=8)
                     new_accs.append({"bufferView": bvi, "componentType": 5122, "normalized": True, "count": len(nrms), "type": "VEC3"})
                     at[aname] = len(new_accs) - 1
+                elif aname == "TANGENT":
+                    tans = _read_acc_floats(ai)
+                    buf_t = bytearray()
+                    for tv in tans:
+                        tx, ty, tz = tv[0], tv[1], tv[2]
+                        tw = tv[3] if len(tv) >= 4 else 1.0
+                        lt = math.sqrt(tx * tx + ty * ty + tz * tz) or 1.0
+                        buf_t.extend(struct.pack(
+                            "<4h",
+                            max(-32767, min(32767, int(round((tx / lt) * 32767.0)))),
+                            max(-32767, min(32767, int(round((ty / lt) * 32767.0)))),
+                            max(-32767, min(32767, int(round((tz / lt) * 32767.0)))),
+                            32767 if tw >= 0.0 else -32767,
+                        ))
+                    bvi = _append_bv(bytes(buf_t), stride=8, target=34962, meshopt_mode="ATTRIBUTES", elem_count=len(tans), elem_stride=8)
+                    new_accs.append({"bufferView": bvi, "componentType": 5122, "normalized": True, "count": len(tans), "type": "VEC4"})
+                    at[aname] = len(new_accs) - 1
                 elif aname in ("TEXCOORD_0", "TEXCOORD_1"):
                     if ai in uv_acc_cache:
                         at[aname] = uv_acc_cache[ai]

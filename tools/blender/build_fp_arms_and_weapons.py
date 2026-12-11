@@ -1276,6 +1276,16 @@ def build_scene() -> None:
     add_lathe_cylinder_bm(bm_bcn, (0.13, 0.17, -0.09), (0.13, 0.38, -0.09), [(0.0, 0.012), (0.4, 0.010), (1.0, 0.005)], 12, "gunmetal")
     bm_to_mesh_obj("relay-beacon-body", bm_bcn, mats["RX24_ReceiverGunmetal"], parent=beacon_root)
 
+    # Triangulate all meshes before export so Blender 4.5 MikkTSpace emits TANGENT vec4 on every primitive
+    for obj in bpy.context.scene.objects:
+        if obj.type == "MESH" and obj.data and len(obj.data.polygons) > 0:
+            bm_tri = bmesh.new()
+            bm_tri.from_mesh(obj.data)
+            bmesh.ops.triangulate(bm_tri, faces=bm_tri.faces[:])
+            bm_tri.to_mesh(obj.data)
+            bm_tri.free()
+            obj.data.update()
+
     # Export raw float32 GLB via Blender 4.5 official glTF 2.0 exporter
     RAW_GLB.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(
@@ -1285,6 +1295,7 @@ def build_scene() -> None:
         export_apply=False,
         export_texcoords=True,
         export_normals=True,
+        export_tangents=True,
         export_materials="EXPORT",
         export_image_format="AUTO",
         export_skins=True,
