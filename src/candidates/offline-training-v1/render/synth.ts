@@ -20,6 +20,8 @@ export type Cue =
   | 'smoke-fade'
   | 'recon-pulse';
 
+export type FootstepSurface = 'stone-paver' | 'iron-grate' | 'metal-plinth';
+
 const CUE_DURATION: Readonly<Record<Cue, number>> = Object.freeze({
   shot: 0.24,
   step: 0.10,
@@ -42,7 +44,7 @@ const CUE_DURATION: Readonly<Record<Cue, number>> = Object.freeze({
 });
 
 // Layered physical foley synthesis: multi-band transient + resonant body + mechanical/courtyard tail.
-export function synthesize(cue: Cue, weapon: WeaponId, rate: number) {
+export function synthesize(cue: Cue, weapon: WeaponId, rate: number, surface: FootstepSurface = 'stone-paver') {
   const duration = CUE_DURATION[cue];
   const samples = new Float32Array(Math.ceil(rate * duration));
   let seed = 0x51f15e, low = 0, band = 0, air = 0, peak = 0;
@@ -74,11 +76,33 @@ export function synthesize(cue: Cue, weapon: WeaponId, rate: number) {
       const yardSlap = t > 0.058 ? (band - low) * Math.exp(-(t - 0.058) / 0.052) * 0.18 : 0;
       value = snap + 0.68 * crack + 0.50 * body + 0.30 * tail + boltClack + yardSlap;
     } else if (cue === 'step') {
-      // Boot heel stone-paver grit + weighted sole thud + tactical Cordura gear rustle
-      const heelGrit = grit * Math.exp(-t / 0.0055) * 0.68;
-      const soleThud = low * Math.exp(-t / 0.022) * 1.85 + Math.sin(2 * Math.PI * (92 * t - 180 * t * t)) * Math.exp(-t / 0.016) * 0.34;
-      const kitRustle = t > 0.014 ? (band - low) * Math.exp(-(t - 0.014) / 0.024) * 0.26 : 0;
-      value = heelGrit + soleThud + kitRustle;
+      if (surface === 'iron-grate') {
+        // Cast-iron perimeter drainage grate: crisp high-Q bar clink + hollow trench resonance + boot sole
+        const grateClink = (
+          0.52 * Math.sin(2 * Math.PI * 1380 * t) * Math.exp(-t / 0.015)
+          + 0.34 * Math.sin(2 * Math.PI * 2210 * t) * Math.exp(-t / 0.010)
+          + grit * Math.exp(-t / 0.0042) * 0.76
+        );
+        const trenchBody = low * Math.exp(-t / 0.019) * 1.35 + Math.sin(2 * Math.PI * 165 * t) * Math.exp(-t / 0.024) * 0.32;
+        const kitRustle = t > 0.013 ? (band - low) * Math.exp(-(t - 0.013) / 0.022) * 0.22 : 0;
+        value = grateClink + trenchBody + kitRustle;
+      } else if (surface === 'metal-plinth') {
+        // Relay beacon armored steel plinth: damped thick-plate thump + metallic midharmonic ring
+        const plateImpact = (band - low) * Math.exp(-t / 0.005) * 0.72;
+        const steelModes = (
+          0.58 * Math.sin(2 * Math.PI * (240 * t - 110 * t * t)) * Math.exp(-t / 0.028)
+          + 0.36 * Math.sin(2 * Math.PI * 690 * t) * Math.exp(-t / 0.019)
+          + 0.22 * Math.sin(2 * Math.PI * 1140 * t) * Math.exp(-t / 0.013)
+        );
+        const subThump = low * Math.exp(-t / 0.024) * 1.55;
+        value = plateImpact + steelModes + subThump;
+      } else {
+        // Boot heel stone-paver grit + weighted sole thud + tactical Cordura gear rustle
+        const heelGrit = grit * Math.exp(-t / 0.0055) * 0.68;
+        const soleThud = low * Math.exp(-t / 0.022) * 1.85 + Math.sin(2 * Math.PI * (92 * t - 180 * t * t)) * Math.exp(-t / 0.016) * 0.34;
+        const kitRustle = t > 0.014 ? (band - low) * Math.exp(-(t - 0.014) / 0.024) * 0.26 : 0;
+        value = heelGrit + soleThud + kitRustle;
+      }
     } else if (cue === 'hit' || cue === 'head' || cue === 'kill') {
       const pitch = cue === 'hit' ? 980 : cue === 'head' ? 1640 : 760;
       const armorImpact = (cue === 'head' ? grit : (band - low)) * Math.exp(-t / 0.006) * (cue === 'head' ? 0.52 : 0.38);

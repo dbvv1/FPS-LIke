@@ -65,12 +65,12 @@ export function createHoloSightReticleMesh(
         // Screen-space size of one pixel in reticle units (razor-sharp analytic anti-aliasing)
         float px = max(max(fwidth(pa.x), fwidth(pa.y)), 1e-4);
 
-        // Cyan-teal Fresnel coating hugging the outer bezel; crystal-clear center glass
+        // Subtle dark anti-reflective optical glass coating inset strictly within the EXPS3 hood (zero cyan bleed)
         float edge = max(abs(p.x), abs(p.y));
         float frameMask = 1.0 - smoothstep(0.92, 1.0, edge);
-        float rimCoat = smoothstep(0.55, 0.96, edge);
-        vec3 glassCol = mix(vec3(0.10, 0.56, 0.70), vec3(0.20, 0.82, 0.96), rimCoat);
-        float glassAlpha = mix(0.03, 0.34, rimCoat * rimCoat) * frameMask;
+        float rimCoat = smoothstep(0.62, 0.96, edge);
+        vec3 glassCol = mix(vec3(0.04, 0.12, 0.14), vec3(0.08, 0.24, 0.26), rimCoat);
+        float glassAlpha = mix(0.015, 0.11, rimCoat * rimCoat) * frameMask;
 
         // 68-MOA ring (r = 0.58), 4 cardinal stadia ticks, and bold 1-MOA center aiming dot with wide clear gap
         float wRing = max(0.042, px * 1.10);
@@ -118,33 +118,66 @@ export type TacticalGlbInfo = {
   beaconLoaded: boolean;
 };
 
+type BoneBindRecord = {
+  node: THREE.Object3D;
+  bindPos: THREE.Vector3;
+  bindQuat: THREE.Quaternion;
+  parentModelQuat: THREE.Quaternion;
+  invParentModelQuat: THREE.Quaternion;
+};
+
 type OperatorRigCache = {
-  hips: THREE.Object3D;
-  spine: THREE.Object3D;
-  neck: THREE.Object3D;
-  lUpLeg: THREE.Object3D;
-  lLeg: THREE.Object3D;
-  lFoot: THREE.Object3D;
-  rUpLeg: THREE.Object3D;
-  rLeg: THREE.Object3D;
-  rFoot: THREE.Object3D;
-  hipsBindY: number;
-  hipsBindZ: number;
-  crouchHipsY: number;
-  crouchHipsZ: number;
+  hips: BoneBindRecord;
+  spine: BoneBindRecord;
+  spine1: BoneBindRecord | null;
+  spine2: BoneBindRecord | null;
+  neck: BoneBindRecord;
+  head: BoneBindRecord | null;
+  lShoulder: BoneBindRecord | null;
+  lArm: BoneBindRecord | null;
+  rShoulder: BoneBindRecord | null;
+  rArm: BoneBindRecord | null;
+  lUpLeg: BoneBindRecord;
+  lLeg: BoneBindRecord;
+  lFoot: BoneBindRecord;
+  rUpLeg: BoneBindRecord;
+  rLeg: BoneBindRecord;
+  rFoot: BoneBindRecord;
+  crouchDropY: number;
+  crouchShiftZ: number;
   thThigh: number;
   thShin: number;
   thFoot: number;
 };
 
-function setQuatRx(obj: THREE.Object3D, angle: number): void {
-  const half = angle * 0.5;
-  obj.quaternion.set(Math.sin(half), 0, 0, Math.cos(half));
+const scratchRigEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const scratchDeltaQuat = new THREE.Quaternion();
+const scratchLocalQuat = new THREE.Quaternion();
+const scratchHipsDelta = new THREE.Vector3();
+
+function resetBoneQuat(rec: BoneBindRecord | null): void {
+  if (rec) rec.node.quaternion.copy(rec.bindQuat);
 }
 
-function setQuatRy(obj: THREE.Object3D, angle: number): void {
+function setQuatRx(rec: BoneBindRecord | null, angle: number): void {
+  if (!rec) return;
   const half = angle * 0.5;
-  obj.quaternion.set(0, Math.sin(half), 0, Math.cos(half));
+  scratchDeltaQuat.set(Math.sin(half), 0, 0, Math.cos(half));
+  scratchLocalQuat.copy(rec.invParentModelQuat).multiply(scratchDeltaQuat).multiply(rec.parentModelQuat);
+  rec.node.quaternion.copy(scratchLocalQuat).multiply(rec.bindQuat);
+}
+
+function setQuatYxz(rec: BoneBindRecord | null, rx: number, ry: number, rz: number): void {
+  if (!rec) return;
+  scratchRigEuler.set(rx, ry, rz, 'YXZ');
+  scratchDeltaQuat.setFromEuler(scratchRigEuler);
+  scratchLocalQuat.copy(rec.invParentModelQuat).multiply(scratchDeltaQuat).multiply(rec.parentModelQuat);
+  rec.node.quaternion.copy(scratchLocalQuat).multiply(rec.bindQuat);
+}
+
+function setHipsModelOffset(hips: BoneBindRecord, dx: number, dy: number, dz: number): void {
+  scratchHipsDelta.set(dx, dy, dz).applyQuaternion(hips.invParentModelQuat);
+  hips.node.position.copy(hips.bindPos).add(scratchHipsDelta);
 }
 
 export class TacticalGlbAssets {
@@ -156,6 +189,12 @@ export class TacticalGlbAssets {
   private operatorTriangles = 0;
 
   private fpRigRoot: THREE.Group | null = null;
+  private fpMixer: THREE.AnimationMixer | null = null;
+  private fpIdleAction: THREE.AnimationAction | null = null;
+  private fpFireAction: THREE.AnimationAction | null = null;
+  private fpReloadAction: THREE.AnimationAction | null = null;
+  private fpFireDuration = 0.3;
+  private fpReloadDuration = 2.0;
   private fpMagNode: THREE.Object3D | null = null;
   private fpMagRest = new THREE.Vector3();
   private fpBoltNode: THREE.Object3D | null = null;
@@ -180,10 +219,6 @@ export class TacticalGlbAssets {
   private ownedGeometries = new Set<THREE.BufferGeometry>();
   private ownedMaterials = new Set<THREE.Material>();
   private ownedTextures = new Set<THREE.Texture>();
-
-  get settled(): boolean {
-    return this.state === 'ready' || this.state === 'fallback' || this.state === 'disposed';
-  }
 
   get operatorReady(): boolean {
     return this.friendlyTemplate !== null && this.enemyTemplate !== null;
@@ -211,6 +246,10 @@ export class TacticalGlbAssets {
 
   get flashMaterials(): readonly THREE.MeshStandardMaterial[] {
     return this.fpFlashMaterials;
+  }
+
+  get settled(): boolean {
+    return this.state === 'ready' || this.state === 'fallback' || this.state === 'disposed';
   }
 
   get info(): TacticalGlbInfo {
@@ -294,6 +333,7 @@ export class TacticalGlbAssets {
         rootObj.traverse(obj => {
           obj.userData.noShadow = true;
           if (obj instanceof THREE.Mesh) {
+            obj.frustumCulled = false;
             const g = obj.geometry;
             if (countTris) {
               fpTris += g.index ? g.index.count / 3 : (g.getAttribute('position')?.count ?? 0) / 3;
@@ -303,7 +343,8 @@ export class TacticalGlbAssets {
               if (m instanceof THREE.MeshStandardMaterial) {
                 const isMetalOrAnodized = m.name.startsWith('RX24_');
                 const isGlove = m.name === 'TacticalGlovePBR';
-                m.envMapIntensity = isMetalOrAnodized ? 2.45 : isGlove ? 1.35 : 0.90;
+                const isSleeve = m.name === 'CombatSleeveRipstop';
+                m.envMapIntensity = isMetalOrAnodized ? 2.65 : isGlove ? 1.30 : isSleeve ? 1.05 : 1.15;
                 if (isMetalOrAnodized && !this.fpFlashMaterials.includes(m)) {
                   this.fpFlashMaterials.push(m);
                 }
@@ -352,6 +393,35 @@ export class TacticalGlbAssets {
 
       fpParent.add(rigRoot);
       this.fpRigRoot = rigRoot;
+
+      if (Array.isArray(fpGltf.animations) && fpGltf.animations.length > 0) {
+        const mixer = new THREE.AnimationMixer(rigRoot);
+        this.fpMixer = mixer;
+        const idleClip = THREE.AnimationClip.findByName(fpGltf.animations, 'idle');
+        const fireClip = THREE.AnimationClip.findByName(fpGltf.animations, 'fire');
+        const reloadClip = THREE.AnimationClip.findByName(fpGltf.animations, 'reload');
+        if (idleClip) {
+          this.fpIdleAction = mixer.clipAction(idleClip);
+          this.fpIdleAction.play();
+        }
+        if (fireClip) {
+          this.fpFireDuration = Math.max(0.05, fireClip.duration);
+          this.fpFireAction = mixer.clipAction(fireClip);
+          this.fpFireAction.setLoop(THREE.LoopOnce, 1);
+          this.fpFireAction.clampWhenFinished = true;
+          this.fpFireAction.play();
+          this.fpFireAction.weight = 0;
+        }
+        if (reloadClip) {
+          this.fpReloadDuration = Math.max(0.1, reloadClip.duration);
+          this.fpReloadAction = mixer.clipAction(reloadClip);
+          this.fpReloadAction.setLoop(THREE.LoopOnce, 1);
+          this.fpReloadAction.clampWhenFinished = true;
+          this.fpReloadAction.play();
+          this.fpReloadAction.weight = 0;
+        }
+        mixer.update(0);
+      }
 
       // 3. Optional sculpted 1P P9 Tactical Sidearm & Armored Relay Beacon (eliminating AT-01/AT-02 boxes)
       const p9Node = fpGltf.scene.getObjectByName('p9-aaa-root') as THREE.Group | undefined;
@@ -406,42 +476,18 @@ export class TacticalGlbAssets {
       if (node instanceof THREE.Mesh) {
         node.castShadow = true;
         node.receiveShadow = true;
-        node.frustumCulled = false;
+        if ((node as THREE.SkinnedMesh).isSkinnedMesh) {
+          const sm = node as THREE.SkinnedMesh;
+          sm.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 2.35);
+          sm.frustumCulled = true;
+        } else {
+          node.frustumCulled = false;
+        }
       }
     });
 
-    const arm = group.getObjectByName('OperatorArmature');
-    const hips = group.getObjectByName('mixamorigHips') ?? group.getObjectByName('mixamorig:Hips');
-    const spine = group.getObjectByName('mixamorigSpine') ?? group.getObjectByName('mixamorig:Spine');
-    const neck = group.getObjectByName('mixamorigNeck') ?? group.getObjectByName('mixamorig:Neck');
-    const lUpLeg = group.getObjectByName('mixamorigLeftUpLeg') ?? group.getObjectByName('mixamorig:LeftUpLeg');
-    const lLeg = group.getObjectByName('mixamorigLeftLeg') ?? group.getObjectByName('mixamorig:LeftLeg');
-    const lFoot = group.getObjectByName('mixamorigLeftFoot') ?? group.getObjectByName('mixamorig:LeftFoot');
-    const rUpLeg = group.getObjectByName('mixamorigRightUpLeg') ?? group.getObjectByName('mixamorig:RightUpLeg');
-    const rLeg = group.getObjectByName('mixamorigRightLeg') ?? group.getObjectByName('mixamorig:RightLeg');
-    const rFoot = group.getObjectByName('mixamorigRightFoot') ?? group.getObjectByName('mixamorig:RightFoot');
-
-    if (hips && spine && neck && lUpLeg && lLeg && lFoot && rUpLeg && rLeg && rFoot) {
-      const ud = arm?.userData ?? {};
-      const angles = Array.isArray(ud.crouchAngles) ? ud.crouchAngles : [0.94, -1.60, 0.66];
-      const rig: OperatorRigCache = {
-        hips,
-        spine,
-        neck,
-        lUpLeg,
-        lLeg,
-        lFoot,
-        rUpLeg,
-        rLeg,
-        rFoot,
-        hipsBindY: typeof ud.hipsBindY === 'number' ? ud.hipsBindY : hips.position.y,
-        hipsBindZ: typeof ud.hipsBindZ === 'number' ? ud.hipsBindZ : hips.position.z,
-        crouchHipsY: typeof ud.crouchHipsY === 'number' ? ud.crouchHipsY : hips.position.y - 0.28,
-        crouchHipsZ: typeof ud.crouchHipsZ === 'number' ? ud.crouchHipsZ : hips.position.z + 0.045,
-        thThigh: Number(angles[0] ?? 0.94),
-        thShin: Number(angles[1] ?? -1.60),
-        thFoot: Number(angles[2] ?? 0.66),
-      };
+    const rig = this.extractOperatorRigCache(group);
+    if (rig) {
       group.userData.rig = rig;
     }
 
@@ -450,18 +496,157 @@ export class TacticalGlbAssets {
     return group;
   }
 
-  /** Zero-allocation GPU-skinned Mixamo humanoid stance & bipedal stride articulation. */
-  updateOperatorPose(model: THREE.Object3D, crouch: boolean, moving: boolean, stridePhase: number): void {
-    const rig = model.userData.rig as OperatorRigCache | undefined;
+  private extractOperatorRigCache(group: THREE.Object3D): OperatorRigCache | undefined {
+    group.updateMatrixWorld(true);
+    const invGroupWorldQ = group.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const arm = group.getObjectByName('OperatorArmature');
+    const getBone = (short: string): BoneBindRecord | null => {
+      const node = group.getObjectByName(`mixamorig${short}`) ?? group.getObjectByName(`mixamorig:${short}`) ?? null;
+      if (!node) return null;
+      const parentWorldQ = node.parent ? node.parent.getWorldQuaternion(new THREE.Quaternion()) : new THREE.Quaternion();
+      const parentModelQuat = invGroupWorldQ.clone().multiply(parentWorldQ);
+      return {
+        node,
+        bindPos: node.position.clone(),
+        bindQuat: node.quaternion.clone(),
+        parentModelQuat,
+        invParentModelQuat: parentModelQuat.clone().invert(),
+      };
+    };
+    const hips = getBone('Hips');
+    const spine = getBone('Spine');
+    const spine1 = getBone('Spine1');
+    const spine2 = getBone('Spine2');
+    const neck = getBone('Neck');
+    const head = getBone('Head');
+    const lShoulder = getBone('LeftShoulder');
+    const lArm = getBone('LeftArm');
+    const rShoulder = getBone('RightShoulder');
+    const rArm = getBone('RightArm');
+    const lUpLeg = getBone('LeftUpLeg');
+    const lLeg = getBone('LeftLeg');
+    const lFoot = getBone('LeftFoot');
+    const rUpLeg = getBone('RightUpLeg');
+    const rLeg = getBone('RightLeg');
+    const rFoot = getBone('RightFoot');
+    if (!(hips && spine && neck && lUpLeg && lLeg && lFoot && rUpLeg && rLeg && rFoot)) {
+      return undefined;
+    }
+    const ud = arm?.userData ?? {};
+    const angles = Array.isArray(ud.crouchAngles) ? ud.crouchAngles : [0.82, -1.42, 0.60];
+    return {
+      hips,
+      spine,
+      spine1,
+      spine2,
+      neck,
+      head,
+      lShoulder,
+      lArm,
+      rShoulder,
+      rArm,
+      lUpLeg,
+      lLeg,
+      lFoot,
+      rUpLeg,
+      rLeg,
+      rFoot,
+      crouchDropY: -0.26,
+      crouchShiftZ: 0.04,
+      thThigh: Number(angles[0] ?? 0.82),
+      thShin: Number(angles[1] ?? -1.42),
+      thFoot: Number(angles[2] ?? 0.60),
+    };
+  }
+
+  /**
+   * Zero-allocation 20-joint GPU-skinned Mixamo combat kinematics:
+   * - Authoritative upper-body pitch aiming (Spine/Spine1/Spine2/Neck/Head) keeping both hands locked to held carbine
+   * - Live-fire 3P upper-torso recoil impulse
+   * - Directional skeletal hit-flinch (zero rigid ankle-hinged bowling-pin tilt)
+   * - Anatomical knee-buckle & torso-collapse grounded death (y >= 0.0m, zero floor clipping)
+   */
+  updateOperatorPose(
+    model: THREE.Object3D,
+    crouch: boolean,
+    moving: boolean,
+    stridePhase: number,
+    aimPitch = 0,
+    flinch = 0,
+    deathProgress = 0,
+    fireKick = 0,
+  ): void {
+    let rig = model.userData.rig as OperatorRigCache | undefined;
+    if (!rig && model.userData.rigChecked !== true) {
+      rig = this.extractOperatorRigCache(model);
+      model.userData.rig = rig;
+      model.userData.rigChecked = true;
+    }
     model.scale.set(1, 1, 1);
     if (!rig) return;
+
+    const clampedPitch = Math.max(-0.75, Math.min(0.75, aimPitch));
+
+    // 1. Anatomical 20-joint knee-buckle & grounded torso collapse on elimination (replaces root ankle-hinge rotation)
+    if (deathProgress > 0.001) {
+      const d = Math.max(0, Math.min(1, deathProgress));
+      const k1 = Math.min(1, d / 0.48);
+      const e1 = k1 * k1 * (3 - 2 * k1);
+      const k2 = Math.max(0, Math.min(1, (d - 0.28) / 0.72));
+      const e2 = k2 * k2 * (3 - 2 * k2);
+
+      const baseDrop = crouch ? rig.crouchDropY : 0;
+      const dropDy = baseDrop * (1 - e1) - 0.58 * e1 * (1 - e2) - 0.70 * e2;
+      const slideDz = -0.08 * e1 + 0.14 * e2;
+      setHipsModelOffset(rig.hips, 0.05 * e2, dropDy, slideDz);
+      setQuatYxz(rig.hips, -0.78 * e2, 0.22 * e2, 0.34 * e2);
+
+      setQuatYxz(rig.spine, -0.22 * e1 - 0.18 * e2, 0.12 * e1, 0.08 * e2);
+      if (rig.spine1) setQuatYxz(rig.spine1, -0.18 * e1 - 0.16 * e2, -0.10 * e2, 0.06 * e2);
+      if (rig.spine2) setQuatYxz(rig.spine2, -0.14 * e1 - 0.14 * e2, 0.08 * e1, -0.05 * e2);
+      setQuatYxz(rig.neck, 0.24 * e1 - 0.22 * e2, 0.18 * e2, 0.12 * e2);
+      if (rig.head) setQuatYxz(rig.head, -0.15 * e2, 0.14 * e2, 0);
+
+      resetBoneQuat(rig.lShoulder);
+      resetBoneQuat(rig.rShoulder);
+      if (rig.lArm) setQuatYxz(rig.lArm, -0.18 * e2, 0, 0.34 * e2);
+      if (rig.rArm) setQuatYxz(rig.rArm, -0.14 * e2, 0, -0.28 * e2);
+
+      const lt = (crouch ? rig.thThigh : 0) * (1 - e1) + 1.16 * e1 - 0.32 * e2;
+      const ls = (crouch ? rig.thShin : 0) * (1 - e1) - 1.98 * e1 + 0.34 * e2;
+      const rt = (crouch ? rig.thThigh : 0) * (1 - e1) + 0.94 * e1 - 0.22 * e2;
+      const rs = (crouch ? rig.thShin : 0) * (1 - e1) - 1.82 * e1 + 0.28 * e2;
+      setQuatYxz(rig.lUpLeg, lt, 0, 0.10 * e2);
+      setQuatRx(rig.lLeg, ls);
+      setQuatRx(rig.lFoot, -0.45 * (lt + ls));
+      setQuatYxz(rig.rUpLeg, rt, 0, -0.12 * e2);
+      setQuatRx(rig.rLeg, rs);
+      setQuatRx(rig.rFoot, -0.45 * (rt + rs));
+      return;
+    }
+
+    // 2. Live combat upper-body pitch aiming + 3P firing recoil + directional skeletal hit-flinch
+    const flinchNorm = Math.max(0, Math.min(1, flinch / 0.075));
+    const kickNorm = Math.max(0, Math.min(1, fireKick));
+    const torsoRx = clampedPitch + flinchNorm * 0.36 + kickNorm * 0.10;
+    const torsoRy = flinchNorm * 0.18 + kickNorm * 0.04;
+    const torsoRz = -flinchNorm * 0.11;
+
+    resetBoneQuat(rig.lArm);
+    resetBoneQuat(rig.rArm);
+    if (rig.lShoulder) setQuatYxz(rig.lShoulder, kickNorm * 0.03, 0, flinchNorm * 0.06);
+    if (rig.rShoulder) setQuatYxz(rig.rShoulder, kickNorm * 0.05, 0, -flinchNorm * 0.08);
+    resetBoneQuat(rig.hips);
 
     if (crouch) {
       const sw = moving ? Math.sin(stridePhase) * 0.18 : 0;
       const bob = moving ? Math.abs(Math.sin(stridePhase)) * 0.014 : 0;
-      rig.hips.position.set(0, rig.crouchHipsY - bob, rig.crouchHipsZ);
-      setQuatRx(rig.spine, -0.12);
-      setQuatRx(rig.neck, 0.12);
+      setHipsModelOffset(rig.hips, 0, rig.crouchDropY - bob - flinchNorm * 0.025, rig.crouchShiftZ);
+      setQuatYxz(rig.spine, -0.12 + torsoRx * 0.25, torsoRy * 0.35, torsoRz * 0.35);
+      if (rig.spine1) setQuatYxz(rig.spine1, torsoRx * 0.35, torsoRy * 0.35, torsoRz * 0.35);
+      if (rig.spine2) setQuatYxz(rig.spine2, torsoRx * 0.40, torsoRy * 0.30, torsoRz * 0.30);
+      setQuatYxz(rig.neck, 0.12 + clampedPitch * 0.12 + flinchNorm * 0.14, -torsoRy * 0.25, 0);
+      if (rig.head) setQuatRx(rig.head, clampedPitch * 0.08);
       const lt = rig.thThigh + sw;
       const ls = rig.thShin - sw * 0.5;
       const rt = rig.thThigh - sw;
@@ -478,13 +663,16 @@ export class TacticalGlbAssets {
     if (moving) {
       const s = Math.sin(stridePhase);
       const c = Math.cos(stridePhase);
-      rig.hips.position.set(0, rig.hipsBindY - Math.abs(s) * 0.024, rig.hipsBindZ);
-      setQuatRy(rig.spine, -s * 0.055);
-      setQuatRy(rig.neck, s * 0.055);
-      const lt = s * 0.44;
-      const lk = -0.10 - Math.max(0, -c) * 0.36;
-      const rt = -s * 0.44;
-      const rk = -0.10 - Math.max(0, c) * 0.36;
+      setHipsModelOffset(rig.hips, 0, -Math.abs(s) * 0.024 - flinchNorm * 0.03, 0);
+      setQuatYxz(rig.spine, torsoRx * 0.25, -s * 0.055 + torsoRy * 0.35, torsoRz * 0.35);
+      if (rig.spine1) setQuatYxz(rig.spine1, torsoRx * 0.35, torsoRy * 0.35, torsoRz * 0.35);
+      if (rig.spine2) setQuatYxz(rig.spine2, torsoRx * 0.40, torsoRy * 0.30, torsoRz * 0.30);
+      setQuatYxz(rig.neck, clampedPitch * 0.12 + flinchNorm * 0.14, s * 0.055 - torsoRy * 0.25, 0);
+      if (rig.head) setQuatRx(rig.head, clampedPitch * 0.08);
+      const lt = s * 0.44 + flinchNorm * 0.08;
+      const lk = -0.10 - Math.max(0, -c) * 0.36 - flinchNorm * 0.14;
+      const rt = -s * 0.44 + flinchNorm * 0.06;
+      const rk = -0.10 - Math.max(0, c) * 0.36 - flinchNorm * 0.12;
       setQuatRx(rig.lUpLeg, lt);
       setQuatRx(rig.lLeg, lk);
       setQuatRx(rig.lFoot, -0.35 * (lt + lk));
@@ -494,15 +682,18 @@ export class TacticalGlbAssets {
       return;
     }
 
-    rig.hips.position.set(0, rig.hipsBindY, rig.hipsBindZ);
-    rig.spine.quaternion.set(0, 0, 0, 1);
-    rig.neck.quaternion.set(0, 0, 0, 1);
-    rig.lUpLeg.quaternion.set(0, 0, 0, 1);
-    rig.lLeg.quaternion.set(0, 0, 0, 1);
-    rig.lFoot.quaternion.set(0, 0, 0, 1);
-    rig.rUpLeg.quaternion.set(0, 0, 0, 1);
-    rig.rLeg.quaternion.set(0, 0, 0, 1);
-    rig.rFoot.quaternion.set(0, 0, 0, 1);
+    setHipsModelOffset(rig.hips, 0, -flinchNorm * 0.03, 0);
+    setQuatYxz(rig.spine, torsoRx * 0.25, torsoRy * 0.35, torsoRz * 0.35);
+    if (rig.spine1) setQuatYxz(rig.spine1, torsoRx * 0.35, torsoRy * 0.35, torsoRz * 0.35);
+    if (rig.spine2) setQuatYxz(rig.spine2, torsoRx * 0.40, torsoRy * 0.30, torsoRz * 0.30);
+    setQuatYxz(rig.neck, clampedPitch * 0.12 + flinchNorm * 0.14, -torsoRy * 0.25, 0);
+    if (rig.head) setQuatRx(rig.head, clampedPitch * 0.08);
+    setQuatRx(rig.lUpLeg, flinchNorm * 0.09);
+    setQuatRx(rig.lLeg, -flinchNorm * 0.16);
+    setQuatRx(rig.lFoot, flinchNorm * 0.07);
+    setQuatRx(rig.rUpLeg, flinchNorm * 0.07);
+    setQuatRx(rig.rLeg, -flinchNorm * 0.14);
+    setQuatRx(rig.rFoot, flinchNorm * 0.07);
   }
 
   /** Instantiates a shared-geometry sculpted Relay Transponder Beacon to replace the 2-box bomb. */
@@ -518,22 +709,48 @@ export class TacticalGlbAssets {
     return group;
   }
 
-  /** Zero-allocation 4-stage angular tactical reload & live-fire bolt blowback for the 1P RX-24 rig. */
+  /** Zero-allocation Blender 4.5 FP_Armature skeletal reload/fire playback + 4-stage angular tactical cant. */
   updateFpRiflePose(pose: WeaponPoseState, visible: boolean): void {
     if (!this.fpRigRoot) return;
     this.fpRigRoot.visible = visible;
     if (!visible) return;
-    // Angular inspection cant + magazine seat slap + live-fire recoil counter-pitch
+    // Balanced inspection cant + magazine seat slap + live-fire recoil counter-pitch keeping forearm cuffs anchored off-screen
+    // Rest offset (+0.012, +0.032, -0.058) frames BOTH left watch/forearm & right rolled-cuff/forearm clearly in 16:9!
     this.fpRigRoot.position.set(
-      pose.lower * 0.058 - pose.seatImpulse * 0.006,
-      -pose.lower * 0.052 + pose.seatImpulse * 0.018,
-      pose.lower * 0.138,
+      0.006 + pose.lower * 0.016 - pose.seatImpulse * 0.005,
+      0.018 - pose.lower * 0.018 + pose.seatImpulse * 0.016,
+      -0.038 - pose.lower * 0.008,
     );
     this.fpRigRoot.rotation.set(
-      pose.lower * 0.11 + pose.seatImpulse * 0.065 - pose.kick * 0.035,
-      pose.lower * 0.16,
-      pose.lower * 0.26 - pose.seatImpulse * 0.05,
+      pose.lower * 0.05 + pose.seatImpulse * 0.055 - pose.kick * 0.032,
+      pose.lower * 0.09,
+      pose.lower * 0.15 - pose.seatImpulse * 0.045,
     );
+
+    if (this.fpMixer) {
+      if (pose.stage !== null && this.fpReloadAction) {
+        if (this.fpIdleAction) this.fpIdleAction.weight = 0;
+        if (this.fpFireAction) this.fpFireAction.weight = 0;
+        this.fpReloadAction.weight = 1;
+        this.fpReloadAction.paused = false;
+        this.fpReloadAction.time = Math.max(0, Math.min(0.999, pose.progress)) * this.fpReloadDuration;
+      } else if (pose.kick > 0.01 && this.fpFireAction) {
+        const w = Math.min(1, pose.kick * 1.35);
+        if (this.fpReloadAction) this.fpReloadAction.weight = 0;
+        if (this.fpIdleAction) this.fpIdleAction.weight = 1 - w;
+        this.fpFireAction.weight = w;
+        this.fpFireAction.paused = false;
+        this.fpFireAction.time = Math.min(this.fpFireDuration * 0.55, (1 - Math.min(1, pose.kick)) * this.fpFireDuration * 0.65 + 0.03);
+      } else {
+        if (this.fpReloadAction) this.fpReloadAction.weight = 0;
+        if (this.fpFireAction) this.fpFireAction.weight = 0;
+        if (this.fpIdleAction) {
+          this.fpIdleAction.weight = 1;
+          this.fpIdleAction.time = 0;
+        }
+      }
+      this.fpMixer.update(0);
+    }
     if (this.fpMagNode) {
       this.fpMagNode.position.set(
         this.fpMagRest.x - pose.magazine * 0.028,
@@ -629,6 +846,12 @@ export class TacticalGlbAssets {
   dispose(): void {
     this.disposed = true;
     this.state = 'disposed';
+    this.fpMixer?.stopAllAction();
+    if (this.fpMixer && this.fpRigRoot) this.fpMixer.uncacheRoot(this.fpRigRoot);
+    this.fpMixer = null;
+    this.fpIdleAction = null;
+    this.fpFireAction = null;
+    this.fpReloadAction = null;
     this.fpRigRoot?.removeFromParent();
     this.fpRigRoot = null;
     this.fpSidearmRoot?.removeFromParent();

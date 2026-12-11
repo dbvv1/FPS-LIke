@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export { CourtyardPbrPack } from './pbr-courtyard.js';
+export { buildCourtyardContactShadowSkirt, CourtyardArchKit } from './courtyard-arch-kit.js';
+export { buildSculptedCourtyardLuminaires, createSculptedImpactSpallGeometry, createSculptedReconPuckGeometry, createSculptedRevealBracketGeometry } from './courtyard-sculpted-fixtures.js';
 
 /**
  * Set dressing shared by the playable courtyard and every qualityCapture observer.
@@ -227,8 +229,26 @@ class DressingBuilder {
     this.painted.userData.pbrRole = 'trim';
     this.shutter = this.material(new THREE.MeshStandardMaterial({ map: metalMap, color: 0xf1f3ee, roughness: .48, metalness: .42 }));
     this.shutter.userData.pbrRole = 'shutter';
-    this.hazard = this.material(new THREE.MeshStandardMaterial({ color: 0xbd7c3d, roughness: .74, metalness: .16 }));
-    this.plywood = this.material(new THREE.MeshStandardMaterial({ color: 0x8b7150, roughness: .93, metalness: .01 }));
+    const hazardMap = this.texture(128, (context, size) => {
+      context.fillStyle = '#c4833d'; context.fillRect(0, 0, size, size);
+      context.fillStyle = '#262b2c';
+      for (let s = -size; s < size * 2; s += 32) {
+        context.beginPath();
+        context.moveTo(s, 0); context.lineTo(s + 14, 0);
+        context.lineTo(s - 18, size); context.lineTo(s - 32, size);
+        context.closePath(); context.fill();
+      }
+    });
+    this.hazard = this.material(new THREE.MeshStandardMaterial({ map: hazardMap, color: 0xdfb27a, roughness: .68, metalness: .22 }));
+    this.hazard.userData.pbrRole = 'hazard';
+    const woodMap = this.texture(128, (context, size) => {
+      context.fillStyle = '#8b7150'; context.fillRect(0, 0, size, size);
+      for (let y = 0; y < size; y += 22) {
+        context.fillStyle = 'rgba(42,32,22,.22)'; context.fillRect(0, y, size, 2);
+      }
+    });
+    this.plywood = this.material(new THREE.MeshStandardMaterial({ map: woodMap, color: 0xc8b294, roughness: .88, metalness: .01 }));
+    this.plywood.userData.pbrRole = 'wood';
 
     const targetMap = this.texture(128, (context, size) => {
       context.fillStyle = '#d9d1b8'; context.fillRect(0, 0, size, size);
@@ -241,7 +261,8 @@ class DressingBuilder {
     this.targetPaper = this.material(new THREE.MeshStandardMaterial({ map: targetMap, roughness: .9, metalness: .01 }));
 
     this.dark = this.material(new THREE.MeshStandardMaterial({ color: 0x121b1e, roughness: .98, metalness: .02 }));
-    this.wood = this.material(new THREE.MeshStandardMaterial({ color: 0x514435, roughness: .97, metalness: 0, flatShading: true }));
+    this.wood = this.material(new THREE.MeshStandardMaterial({ map: woodMap, color: 0x9c866c, roughness: .90, metalness: 0 }));
+    this.wood.userData.pbrRole = 'wood';
     this.deadLeaf = this.material(new THREE.MeshStandardMaterial({ color: 0x685535, roughness: .98, metalness: 0, flatShading: true }));
     for (const detail of [this.lamp, this.hazard, this.targetPaper, this.deadLeaf, this.dark]) detail.userData.noShadow = true;
 
@@ -808,6 +829,9 @@ function mergeStaticMeshes(root: THREE.Group, track: Tracked) {
     const merged = mergeGeometries(group.pieces, false);
     for (const piece of group.pieces) piece.dispose();
     if (!merged) continue;
+    if (merged.getAttribute('uv') && !merged.getAttribute('uv1')) {
+      merged.setAttribute('uv1', merged.getAttribute('uv'));
+    }
     const mesh = new THREE.Mesh(merged, group.material);
     if (group.depthMaterial) mesh.customDepthMaterial = group.depthMaterial;
     if (group.foliage) mesh.userData.foliage = true;

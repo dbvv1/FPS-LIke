@@ -2,7 +2,7 @@ import { MAP, type Box } from '../content/map.js';
 import { getReloadSnapshot, RELOAD_STAGES, RELOAD_STAGE_META } from '../sim/reload.js';
 import { SECOND, type Actor, type GameState, type Vec3, type WeaponId } from '../sim/types.js';
 import { localShotResult } from './weapon.js';
-import { synthesize, type Cue } from './synth.js';
+import { synthesize, type Cue, type FootstepSurface } from './synth.js';
 import { resultAudioPolicyFromSearch, resultCueUrls, settledResultCue, type ResultAudioPolicy, type ResultCue } from './result-audio.js';
 
 /**
@@ -36,6 +36,7 @@ export type OcclusionProfile = {
 export type SpatialMixRequest = {
   cue: Cue;
   weapon?: WeaponId;
+  surface?: FootstepSurface;
   position?: Vec3;
   radius?: number;
   self?: boolean;
@@ -50,6 +51,7 @@ export type ActiveVoiceInfo = {
   tier: MixTier;
   cue: Cue;
   weapon: WeaponId;
+  surface: FootstepSurface;
   distance: number;
   baseGain: number;
   gain: number;
@@ -72,6 +74,7 @@ type CandidateVoice = {
   tier: MixTier;
   cue: Cue;
   weapon: WeaponId;
+  surface: FootstepSurface;
   distance: number;
   baseGain: number;
   cutoffHz: number;
@@ -81,6 +84,19 @@ type CandidateVoice = {
   localReload: boolean;
   sourcePoint?: Vec3;
 };
+
+/** Classifies courtyard footstep acoustic material from world XZ coordinates. */
+export function classifyFootstepSurface(pos: Vec3): FootstepSurface {
+  const dxSite = pos.x - MAP.site.x;
+  const dzSite = pos.z - MAP.site.z;
+  if (Math.hypot(dxSite, dzSite) <= MAP.siteRadius + 0.25) {
+    return 'metal-plinth';
+  }
+  if (Math.abs(pos.x) >= 10.6 || Math.abs(pos.z) >= 15.8 || (Math.abs(pos.x + 8.4) <= 2.2 && Math.abs(pos.z - 7.5) <= 3.2)) {
+    return 'iron-grate';
+  }
+  return 'stone-paver';
+}
 
 /** Piecewise tactical distance falloff: near clarity plateau, steep mid-field gradient, smooth far taper. */
 export function computeDistanceAttenuation(distance: number, radius: number): number {
@@ -278,6 +294,7 @@ export class Soundscape {
         tier: v.tier,
         cue: v.cue,
         weapon: v.weapon,
+        surface: v.surface,
         distance: v.distance,
         baseGain: v.baseGain,
         gain: v.gain,
@@ -622,6 +639,7 @@ export class Soundscape {
   ): CandidateVoice | null {
     const self = req.self ?? !req.position;
     const weapon = req.weapon ?? player.weapon;
+    const surface: FootstepSurface = req.surface ?? (req.cue === 'step' ? classifyFootstepSurface(req.position ?? player.position) : 'stone-paver');
     const localReload = Boolean(req.localReload);
     if (self || !req.position) {
       const tier = req.tier ?? classifySoundTier(req.cue, true, false, 0);
@@ -630,6 +648,7 @@ export class Soundscape {
         tier,
         cue: req.cue,
         weapon,
+        surface,
         distance: 0,
         baseGain,
         cutoffHz: 20000,
@@ -674,6 +693,7 @@ export class Soundscape {
       tier,
       cue: req.cue,
       weapon,
+      surface,
       distance,
       baseGain,
       cutoffHz: occlusion.cutoffHz,
@@ -803,10 +823,10 @@ export class Soundscape {
 
   private startVoice(candidate: CandidateVoice, simTime: number) {
     const c = this.context!;
-    const key = `${candidate.cue}:${candidate.weapon}`;
+    const key = `${candidate.cue}:${candidate.weapon}:${candidate.surface}`;
     let buffer = this.buffers.get(key);
     if (!buffer) {
-      const samples = synthesize(candidate.cue, candidate.weapon, c.sampleRate);
+      const samples = synthesize(candidate.cue, candidate.weapon, c.sampleRate, candidate.surface);
       buffer = c.createBuffer(1, samples.length, c.sampleRate);
       buffer.copyToChannel(samples, 0);
       this.buffers.set(key, buffer);
@@ -863,6 +883,7 @@ export class Soundscape {
       tier: candidate.tier,
       cue: candidate.cue,
       weapon: candidate.weapon,
+      surface: candidate.surface,
       distance: candidate.distance,
       baseGain: candidate.baseGain,
       gain: candidate.baseGain,

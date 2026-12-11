@@ -4,7 +4,7 @@ import { AiMaterials, FullAiMaterials, aiMaterialsEnabled } from './ai-materials
 import { fullAiMaterialsEnabled, type KitSurface } from './ai-surface.js';
 import { createLightingPost } from './lighting-post.js';
 import { createCourtyardSky, type CourtyardSky } from './courtyard-sky.js';
-import { addCourtyardDressing, CourtyardPbrPack, dressingEnabled, DRESSING_ID } from './courtyard-dressing.js';
+import { addCourtyardDressing, buildCourtyardContactShadowSkirt, buildSculptedCourtyardLuminaires, CourtyardArchKit, CourtyardPbrPack, createSculptedImpactSpallGeometry, createSculptedReconPuckGeometry, createSculptedRevealBracketGeometry, dressingEnabled, DRESSING_ID } from './courtyard-dressing.js';
 import { LIGHTING_ID, lightingEnabled, renderRole } from './lighting-style.js';
 import { ArtStandards, artEnabled, type ArtSlot } from './art-standards.js';
 import { KIT, environmentEnabled, makeKitWall, kitTexture, floorPixels, kitBudget, createWallGrime, courtyardFaces, wallGrimeGeometry, wallSeamGeometry, mergeBoxSpecs } from './environment-kit.js';
@@ -30,7 +30,8 @@ const scratchReaction: ActorReaction = { visible: true, fall: 0, flinch: 0 };
 const scratchImpacts: ShotEffect[] = [];
 const scratchTactical: TacticalVisuals = { smokes: [], recons: [], revealedActors: [], insideSmokeAlpha: 0 };
 
-type ActorPoseCache = { x: number; y: number; z: number; yaw: number; crouch: boolean; angle: number; stride: number };
+type ActorPoseCache = { x: number; y: number; z: number; yaw: number; pitch: number; crouch: boolean; angle: number; flinch: number; fall: number; fireKick: number; stride: number };
+const scratchLookTarget = new THREE.Vector3();
 type ArmPoseCache = { x: number; y: number; z: number; pitch: number; roll: number; px: number; py: number; pz: number };
 
 export class View {
@@ -46,19 +47,20 @@ export class View {
   private pbrPresented = false;
   private aiMaterials: AiMaterials | FullAiMaterials | undefined;
   private pbrPack: CourtyardPbrPack | undefined;
+  private archKit: CourtyardArchKit | undefined;
   private tacticalAssets: TacticalGlbAssets | undefined;
   private art: ArtStandards | undefined;
   private artSlots: ArtSlot[] = [];
-  get info() { return { ...(this.aiMaterials ? { materials: this.aiMaterials.info } : {}), lighting: { id:this.lighting?LIGHTING_ID:'baseline', environment:this.lighting?(this.dressing?'hemisphere-and-sky':'hemisphere-and-ambient'):'hemisphere', ao:this.lighting?'deterministic-ssao-half-resolution':'none', grade:this.lighting?'cool-shadows-warm-highlights':'none' }, ...(this.pbrPack || this.sky || this.tacticalAssets ? { pbrPipeline: { pack: this.pbrPack?.info ?? null, sky: this.sky?.info ?? null, tacticalModels: this.tacticalAssets?.info ?? null, iblMode: this.sky?.info.hdrLoaded ? 'radiance-hdr-pmrem-2048x1024' : 'procedural-sky-pmrem', toneMapping: 'ACESFilmicToneMapping', shadowMapSize: [2048, 2048] } } : {}), ...(this.art ? { art: { ...this.art.info, active: this.artPresented } } : {}), ...(this.environment ? { environment: { id: KIT.id, active: this.environmentPresented, budget: kitBudget(MAP.walls.length), evidence: 'offline-estimate' } } : {}), ...(this.dressing ? { dressing: { id: DRESSING_ID, active: this.environmentPresented && this.pbrPresented } } : {}), memory: { ...this.renderer.info.memory }, calls: this.renderer.info.render.calls }; }
+  get info() { return { ...(this.aiMaterials ? { materials: this.aiMaterials.info } : {}), lighting: { id:this.lighting?LIGHTING_ID:'baseline', environment:this.lighting?(this.dressing?'hemisphere-and-sky':'hemisphere-and-ambient'):'hemisphere', ao:this.lighting?'deterministic-ssao-half-resolution':'none', grade:this.lighting?'cool-shadows-warm-highlights':'none' }, ...(this.pbrPack || this.sky || this.tacticalAssets || this.archKit ? { pbrPipeline: { pack: this.pbrPack?.info ?? null, archKit: this.archKit?.info ?? null, sky: this.sky?.info ?? null, tacticalModels: this.tacticalAssets?.info ?? null, iblMode: this.sky?.info.hdrLoaded ? 'radiance-hdr-pmrem-2048x1024' : 'procedural-sky-pmrem', toneMapping: 'ACESFilmicToneMapping', shadowMapSize: [2048, 2048] } } : {}), ...(this.art ? { art: { ...this.art.info, active: this.artPresented } } : {}), ...(this.environment ? { environment: { id: KIT.id, active: this.environmentPresented, budget: kitBudget(MAP.walls.length), evidence: 'offline-estimate' } } : {}), ...(this.dressing ? { dressing: { id: DRESSING_ID, active: this.environmentPresented && this.pbrPresented } } : {}), memory: { ...this.renderer.info.memory }, calls: this.renderer.info.render.calls }; }
   readonly renderer!: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(80, 1, 0.05, 100);
+  private camera = new THREE.PerspectiveCamera(80, 1, 0.025, 100);
   private feedback = new Feedback();
   private ballistics!: BallisticVfx;
   private impacts: THREE.Mesh[] = [];
   private smokes: { group: THREE.Group; cloud: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> }[] = [];
-  private recons: { group: THREE.Group; body: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>; ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>; dome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> }[] = [];
-  private revealMarkers: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>[] = [];
+  private recons: { group: THREE.Group; body: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>; dome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> }[] = [];
+  private revealMarkers: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[] = [];
   private smokeVeil: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> | null = null;
   private actors = new Map<string, THREE.Object3D>();
   private operatorGeoFriendly: THREE.BufferGeometry | null = null;
@@ -93,6 +95,7 @@ export class View {
   private lastArtState = '';
   private lastMaterialState = '';
   private lastPbrState = '';
+  private shadersWarmed = false;
   private swayYawPrev = NaN;
   private swayPitchPrev = NaN;
   private swayX = 0;
@@ -117,8 +120,8 @@ export class View {
       this.scene.fog = new THREE.Fog(fog, this.lighting ? 46 : 32, this.lighting ? 118 : 80);
       // Sky and ground bounce only. The single sun still carries the modelling and
       // the long shadows; no second directional or broad omni light is added.
-      this.scene.add(new THREE.HemisphereLight(this.lighting?0xa6c4e2:0xb9e7ff, this.lighting?0x6e6454:0x32413b, this.lighting?0.58:2.1));
-      const sun = new THREE.DirectionalLight(this.lighting?0xffe7c2:0xffdba8, this.lighting?4.15:2.6);
+      this.scene.add(new THREE.HemisphereLight(this.lighting?0x9ec0e6:0xb9e7ff, this.lighting?0x685d4c:0x32413b, this.lighting?0.44:2.1));
+      const sun = new THREE.DirectionalLight(this.lighting?0xffe8c4:0xffdba8, this.lighting?5.45:2.6);
       // Sun from the rear-right: the west wall and north training wall keep a
       // continuous lit face, while the canopy side falls into a readable cool
       // shade instead of a single black wall.
@@ -128,22 +131,21 @@ export class View {
         sun.target.position.set(0, 0, -1); sun.target.updateMatrixWorld();
         this.renderer.toneMapping=THREE.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.05;
         this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFShadowMap;
-        sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.radius=2.0;
-        // The shadow frustum covers the training floor only; the far wall
-        // caps and the observation block stay outside it, keeping texels dense.
-        Object.assign(sun.shadow.camera,{left:-17,right:17,top:17,bottom:-17,near:1,far:70});
+        sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.radius=1.6;
+        // The shadow frustum covers all three lanes & overhead portals while keeping texels crisp.
+        Object.assign(sun.shadow.camera,{left:-20,right:20,top:20,bottom:-20,near:1,far:72});
         sun.shadow.camera.updateProjectionMatrix();sun.shadow.normalBias=.03;sun.shadow.bias=-.00016;
         const glCtx=this.renderer.getContext?.();const dbgExt=glCtx?.getExtension?.('WEBGL_debug_renderer_info');
         const unmaskedGl=String(dbgExt&&glCtx?glCtx.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL):'');
         const softwareGl=/SwiftShader|llvmpipe|Software/i.test(unmaskedGl);
         this.sky=createCourtyardSky(this.renderer,sun.position,envTex=>{
-          if(!softwareGl){this.scene.environment=envTex;this.scene.environmentIntensity=.74;}
+          if(!softwareGl){this.scene.environment=envTex;this.scene.environmentIntensity=.86;}
           this.rolesDirty=true;
         });
         this.scene.add(this.sky.mesh);
         this.geometries.add(this.sky.mesh.geometry);this.materials.add(this.sky.mesh.material);
         if(this.sky.environment&&!softwareGl){
-          this.scene.environment=this.sky.environment.texture;this.scene.environmentIntensity=.58;
+          this.scene.environment=this.sky.environment.texture;this.scene.environmentIntensity=.68;
         }
         this.post=createLightingPost(this.renderer,this.scene,this.camera);
       }
@@ -264,43 +266,64 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
     if (fullAiMaterialsEnabled(globalThis.location?.search ?? '')) { this.aiMaterials = new FullAiMaterials(); void this.aiMaterials.start(material, aiWalls); }
     else if(aiWall && aiMaterialsEnabled(globalThis.location?.search ?? '')) {this.aiMaterials=new AiMaterials();void this.aiMaterials.start(material,aiWall);}
 
-    // Merge the 30 flat ground route guide strips into 2 static meshes (amber + teal), marked noShadow.
-    const amberGuides: Array<{ pos: readonly number[]; scale: readonly number[] }> = [];
-    const tealGuides: Array<{ pos: readonly number[]; scale: readonly number[] }> = [];
-    for (const [i, route] of MAP.routes.entries()) {
-      const x = route[0]!.x;
-      const bucket = i === 1 ? amberGuides : tealGuides;
-      for (let z = -15; z < 8; z += 2.7) bucket.push({ pos: toThree({ x, y: 0.015, z }), scale: [0.12, 0.02, 1] });
-      amberGuides.push({ pos: toThree({ x, y: 0.02, z: -16 }), scale: [2.5, 0.04, 0.15] });
+    if (this.dressing) {
+      // Soft contact-shadow AO skirt grounding all wall feet & tactical cover blocks (zero cyan floor box clipping!)
+      const skirt = buildCourtyardContactShadowSkirt(MAP.walls);
+      this.scene.add(skirt.mesh);
+      this.geometries.add(skirt.geometry);
+      this.materials.add(skirt.material);
+    } else {
+      // Legacy non-dressed mode keeps the 30 flat ground route guide strips (amber + teal).
+      const amberGuides: Array<{ pos: readonly number[]; scale: readonly number[] }> = [];
+      const tealGuides: Array<{ pos: readonly number[]; scale: readonly number[] }> = [];
+      for (const [i, route] of MAP.routes.entries()) {
+        const x = route[0]!.x;
+        const bucket = i === 1 ? amberGuides : tealGuides;
+        for (let z = -15; z < 8; z += 2.7) bucket.push({ pos: toThree({ x, y: 0.015, z }), scale: [0.12, 0.02, 1] });
+        amberGuides.push({ pos: toThree({ x, y: 0.02, z: -16 }), scale: [2.5, 0.04, 0.15] });
+      }
+      this.addMergedBoxes(amberGuides, 0xf8b44c, true, true);
+      this.addMergedBoxes(tealGuides, 0x55bab2, true, true);
     }
-    this.addMergedBoxes(amberGuides, 0xf8b44c, true, true);
-    this.addMergedBoxes(tealGuides, 0x55bab2, true, true);
 
     const ring = new THREE.Mesh(new THREE.RingGeometry(MAP.siteRadius - 0.08, MAP.siteRadius, 48), new THREE.MeshBasicMaterial({ color: 0xffc666, side: THREE.DoubleSide }));
     ring.userData.noShadow = true;
     this.geometries.add(ring.geometry); this.materials.add(ring.material);
     ring.rotation.x = -Math.PI / 2; ring.position.set(...toThree({ ...MAP.site, y: 0.025 })); this.scene.add(ring);
 
-    const mergedLampPoles: Array<{ pos: readonly number[]; scale: readonly number[] }> = [];
-    const mergedLampHeads: Array<{ pos: readonly number[]; scale: readonly number[] }> = [];
+    const sculptedLampBases: Array<readonly [number, number, number]> = [];
+    const useArtLamps = artEnabled(globalThis.location?.search ?? '');
     for (const x of [-11.5, 11.5]) for (const z of [-13, 6, 15]) {
       if (x === -11.5 && z === -13) {
-        const pole = this.box(this.scene, toThree({ x, y: 2.5, z }), [0.12, 5, 0.12], 0x26323b);
-        const head = this.box(this.scene, toThree({ x, y: 4.8, z }), [0.8, 0.12, 0.35], 0xffe7ad, true);
-        head.userData.noShadow = true;
-        this.artSlots.push({ id: 'lamp-existing', position: toThree({ x, y: 0, z }), fallback: [pole, head] });
+        if (this.dressing && !useArtLamps) {
+          sculptedLampBases.push(toThree({ x, y: 0, z }) as [number, number, number]);
+        } else {
+          const pole = this.box(this.scene, toThree({ x, y: 2.5, z }), [0.12, 5, 0.12], 0x26323b);
+          const head = this.box(this.scene, toThree({ x, y: 4.8, z }), [0.8, 0.12, 0.35], 0xffe7ad, true);
+          head.userData.noShadow = true;
+          this.artSlots.push({ id: 'lamp-existing', position: toThree({ x, y: 0, z }), fallback: [pole, head] });
+        }
       } else if (this.dressing) {
-        mergedLampPoles.push({ pos: toThree({ x, y: 2.5, z }), scale: [0.12, 5, 0.12] });
-        mergedLampHeads.push({ pos: toThree({ x, y: 4.8, z }), scale: [0.8, 0.12, 0.35] });
+        sculptedLampBases.push(toThree({ x, y: 0, z }) as [number, number, number]);
       } else {
         const pole = this.box(this.scene, toThree({ x, y: 2.5, z }), [0.12, 5, 0.12], 0x26323b);
         const head = this.box(this.scene, toThree({ x, y: 4.8, z }), [0.8, 0.12, 0.35], 0xffe7ad, true);
         pole.userData.noShadow = true; head.userData.noShadow = true;
       }
     }
-    if (this.dressing) {
-      this.addMergedBoxes(mergedLampPoles, 0x26323b, false, true);
-      this.addMergedBoxes(mergedLampHeads, 0xffe7ad, true, true);
+    if (this.dressing && sculptedLampBases.length > 0) {
+      const { housingGeometry, lensGeometry } = buildSculptedCourtyardLuminaires(sculptedLampBases);
+      const housingMat = new THREE.MeshStandardMaterial({ color: 0x3b4852, roughness: 0.42, metalness: 0.78 });
+      housingMat.userData.pbrRole = 'metal';
+      const housingMesh = new THREE.Mesh(housingGeometry, housingMat);
+      housingMesh.userData.noShadow = true;
+      const lensMat = new THREE.MeshBasicMaterial({ color: 0xffe7ad });
+      lensMat.toneMapped = false;
+      const lensMesh = new THREE.Mesh(lensGeometry, lensMat);
+      lensMesh.userData.noShadow = true;
+      this.scene.add(housingMesh, lensMesh);
+      this.geometries.add(housingGeometry); this.geometries.add(lensGeometry);
+      this.materials.add(housingMat); this.materials.add(lensMat);
     }
 
     this.ballistics = new BallisticVfx(
@@ -327,6 +350,10 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
         scene: this.scene,
         weapons: [this.rifle, this.pistol],
         maxAnisotropy,
+      }).then(() => { this.rolesDirty = true; });
+      this.archKit = new CourtyardArchKit();
+      void this.archKit.start(this.scene, () => {
+        this.rolesDirty = true;
       });
       this.tacticalAssets = new TacticalGlbAssets();
       void this.tacticalAssets.start(this.fpRifleGlbGroup, maxAnisotropy, () => {
@@ -347,7 +374,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
   private allocateImpactSphere() {
     const mat = new THREE.MeshBasicMaterial({ color: 0xffe2b3, depthWrite: false });
     mat.toneMapped = false;
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(.032, 5, 3), mat);
+    const mesh = new THREE.Mesh(createSculptedImpactSpallGeometry(), mat);
     mesh.visible = false;
     mesh.userData.lightingCue = true;
     mesh.userData.noShadow = true;
@@ -374,7 +401,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
     const group = new THREE.Group();
     group.visible = false;
     group.userData.lightingCue = true;
-    const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), new THREE.MeshBasicMaterial({ color: 0x5ce0d2 }));
+    const body = new THREE.Mesh(createSculptedReconPuckGeometry(), new THREE.MeshBasicMaterial({ color: 0x5ce0d2 }));
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.0, 48), new THREE.MeshBasicMaterial({ color: 0x5ce0d2, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false }));
     const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), createSonarDomeMaterial());
     body.material.toneMapped = false; ring.material.toneMapped = false;
@@ -386,7 +413,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
     this.recons.push({ group, body, ring, dome });
   }
   private allocateRevealMarker() {
-    const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), new THREE.MeshBasicMaterial({ color: 0xffa652, transparent: true, opacity: 0.9, depthTest: true, depthWrite: false }));
+    const marker = new THREE.Mesh(createSculptedRevealBracketGeometry(), new THREE.MeshBasicMaterial({ color: 0xffa652, transparent: true, opacity: 0.9, depthTest: true, depthWrite: false }));
     marker.material.toneMapped = false;
     marker.visible = false;
     marker.renderOrder = 990;
@@ -608,6 +635,9 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
       }
     });
     this.pbrPack?.syncArtStandards(this.scene);
+    if (this.renderer.shadowMap.enabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     this.post?.invalidate();
   }
   resize() {
@@ -729,7 +759,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
     this.flash.visible = false;
     this.muzzleLight.position.set(muzzle[0] + 0.06, muzzle[1] + 0.10, muzzle[2] - 0.08);
     this.muzzleLight.target.position.set(muzzle[0] - 0.04, muzzle[1] - 0.16, muzzle[2] - 4.5);
-    this.muzzleLight.intensity = flashActive ? pose.flash * 16.0 : 0;
+    this.muzzleLight.intensity = flashActive ? pose.flash * 28.0 : 0;
     scratchColor.setHex(0x000000);
     for (let m = 0; m < this.weaponFlashMats.length; m++) {
       const wMat = this.weaponFlashMats[m]!;
@@ -765,7 +795,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
         if (!model) {
           model = this.createFallbackOperatorMesh(friendly);
         }
-        model.userData.poseCache = { x: NaN, y: NaN, z: NaN, yaw: NaN, crouch: false, angle: NaN, stride: 0 } satisfies ActorPoseCache;
+        model.userData.poseCache = { x: NaN, y: NaN, z: NaN, yaw: NaN, pitch: NaN, crouch: false, angle: NaN, flinch: NaN, fall: NaN, fireKick: NaN, stride: 0 } satisfies ActorPoseCache;
         this.scene.add(model); this.actors.set(actor.id, model);
         this.rolesDirty = true;
       } else if (model.userData.friendly !== friendly) {
@@ -788,6 +818,16 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
       model.visible = scratchReaction.visible;
       if (!scratchReaction.visible) continue;
       const angle = scratchReaction.fall - scratchReaction.flinch;
+      const actorPitch = actor.pitch ?? 0;
+      let fireKick = 0;
+      for (let ei = 0; ei < effects.length; ei++) {
+        const eff = effects[ei]!;
+        if (eff.shot.actorId === actor.id && eff.age < 110) {
+          const k = 1 - eff.age / 110;
+          if (k > fireKick) fireKick = k;
+        }
+      }
+      const deathProgress = scratchReaction.fall > 0 ? Math.min(1, scratchReaction.fall / (Math.PI * 0.47)) : 0;
       const poseCache = model.userData.poseCache as ActorPoseCache;
       const dxMove = Number.isFinite(poseCache.x) ? actor.position.x - poseCache.x : 0;
       const dzMove = Number.isFinite(poseCache.z) ? actor.position.z - poseCache.z : 0;
@@ -801,22 +841,40 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
         poseCache.y !== actor.position.y ||
         poseCache.z !== actor.position.z ||
         poseCache.yaw !== actor.yaw ||
+        poseCache.pitch !== actorPitch ||
         poseCache.crouch !== actor.input.crouch ||
-        poseCache.angle !== angle
+        poseCache.angle !== angle ||
+        poseCache.flinch !== scratchReaction.flinch ||
+        poseCache.fall !== deathProgress ||
+        poseCache.fireKick !== fireKick
       ) {
         poseCache.x = actor.position.x;
         poseCache.y = actor.position.y;
         poseCache.z = actor.position.z;
         poseCache.yaw = actor.yaw;
+        poseCache.pitch = actorPitch;
         poseCache.crouch = actor.input.crouch;
         poseCache.angle = angle;
+        poseCache.flinch = scratchReaction.flinch;
+        poseCache.fall = deathProgress;
+        poseCache.fireKick = fireKick;
         model.position.set(actor.position.x, actor.position.y, -actor.position.z);
         if (model.userData.isSculptedGlb && this.tacticalAssets) {
-          this.tacticalAssets.updateOperatorPose(model, actor.input.crouch, movingNow, poseCache.stride || 0);
+          this.tacticalAssets.updateOperatorPose(
+            model,
+            actor.input.crouch,
+            movingNow,
+            poseCache.stride || 0,
+            actorPitch,
+            scratchReaction.flinch,
+            deathProgress,
+            fireKick,
+          );
+          model.rotation.set(0, -actor.yaw, 0, 'YXZ');
         } else {
           model.scale.set(1, actor.input.crouch ? 0.65 : 1, 1);
+          model.rotation.set(angle, -actor.yaw, 0, 'YXZ');
         }
-        model.rotation.set(angle, -actor.yaw, 0, 'YXZ');
       }
     }
 
@@ -842,6 +900,12 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
         impact.end.y + dy / length * .018,
         -(impact.end.z + dz / length * .018),
       );
+      scratchLookTarget.set(
+        mesh.position.x + dx / length,
+        mesh.position.y + dy / length,
+        mesh.position.z - dz / length,
+      );
+      mesh.lookAt(scratchLookTarget);
       mesh.scale.setScalar((1 - event.age / 180) * (impact.kind === 'actor' ? 1.2 : 1.8));
     }
 
@@ -945,7 +1009,16 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
       this.renderer.render(this.scene, this.camera);
     }
     this.environmentPresented = this.environment; this.artPresented = this.art?.info.state === 'ready';
-    this.pbrPresented = (!this.pbrPack || this.pbrPack.settled) && (!this.sky || this.sky.settled) && (!this.tacticalAssets || this.tacticalAssets.settled);
+    this.pbrPresented = (!this.pbrPack || this.pbrPack.settled) && (!this.archKit || this.archKit.settled) && (!this.sky || this.sky.settled) && (!this.tacticalAssets || this.tacticalAssets.settled);
+    if (this.pbrPresented && !this.shadersWarmed) {
+      this.shadersWarmed = true;
+      const r = this.renderer as THREE.WebGLRenderer & { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown> };
+      if (typeof r.compileAsync === 'function') {
+        void r.compileAsync(this.scene, this.camera).catch(() => {});
+      } else if (typeof r.compile === 'function') {
+        r.compile(this.scene, this.camera);
+      }
+    }
   }
   private createFallbackOperatorMesh(friendly: boolean): THREE.Mesh {
     if (!this.operatorMat) {
@@ -983,7 +1056,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
       upgraded.visible = existing.visible;
       const prevCache = existing.userData.poseCache as ActorPoseCache | undefined;
       if (prevCache) prevCache.x = NaN;
-      upgraded.userData.poseCache = prevCache ?? { x: NaN, y: NaN, z: NaN, yaw: NaN, crouch: false, angle: NaN, stride: 0 };
+      upgraded.userData.poseCache = prevCache ?? { x: NaN, y: NaN, z: NaN, yaw: NaN, pitch: NaN, crouch: false, angle: NaN, flinch: NaN, fall: NaN, fireKick: NaN, stride: 0 };
       this.scene.remove(existing);
       this.scene.add(upgraded);
       this.actors.set(id, upgraded);
@@ -1006,5 +1079,5 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
     for (let i = 0; i < this.revealMarkers.length; i++) this.revealMarkers[i]!.visible = false;
     if (this.smokeVeil) this.smokeVeil.visible = false;
   }
-  dispose() { this.artPresented=false; this.art?.dispose(); this.aiMaterials?.dispose(); this.pbrPack?.dispose(); this.tacticalAssets?.dispose(); this.sky?.dispose(); this.post?.dispose(); if(this.lighting)this.scene.traverse(o=>{if(o instanceof THREE.DirectionalLight)o.shadow.dispose();}); this.environmentPresented=false;for (const g of this.geometries) g.dispose(); for (const m of this.materials) m.dispose(); for(const t of this.textures)t.dispose(); for(const t of this.dressingTextures)t.dispose(); this.renderer?.dispose(); }
+  dispose() { this.artPresented=false; this.art?.dispose(); this.aiMaterials?.dispose(); this.pbrPack?.dispose(); this.archKit?.dispose(); this.tacticalAssets?.dispose(); this.sky?.dispose(); this.post?.dispose(); if(this.lighting)this.scene.traverse(o=>{if(o instanceof THREE.DirectionalLight)o.shadow.dispose();}); this.environmentPresented=false;for (const g of this.geometries) g.dispose(); for (const m of this.materials) m.dispose(); for(const t of this.textures)t.dispose(); for(const t of this.dressingTextures)t.dispose(); this.renderer?.dispose(); }
 }

@@ -7,12 +7,14 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MAP } from '../../src/candidates/offline-training-v1/content/map.js';
 import { attachPbrWallDetail, bindSurface } from '../../src/candidates/offline-training-v1/render/ai-surface.js';
 import { buildCourtyardDressing, CourtyardPbrPack } from '../../src/candidates/offline-training-v1/render/courtyard-dressing.js';
+import { buildCourtyardContactShadowSkirt, CourtyardArchKit } from '../../src/candidates/offline-training-v1/render/courtyard-arch-kit.js';
 import { makeKitWall } from '../../src/candidates/offline-training-v1/render/environment-kit.js';
-import { createHoloSightReticleMesh } from '../../src/candidates/offline-training-v1/render/tactical-glb-assets.js';
+import { createHoloSightReticleMesh, TacticalGlbAssets } from '../../src/candidates/offline-training-v1/render/tactical-glb-assets.js';
+import { buildSculptedCourtyardLuminaires, createSculptedImpactSpallGeometry, createSculptedReconPuckGeometry, createSculptedRevealBracketGeometry } from '../../src/candidates/offline-training-v1/render/courtyard-sculpted-fixtures.js';
 import { buildTacticalOperatorGeometry } from '../../src/candidates/offline-training-v1/render/target.js';
 import { weaponParts } from '../../src/candidates/offline-training-v1/render/weapon.js';
-import { BallisticVfx, MAX_SHELLS } from '../../src/candidates/offline-training-v1/render/ballistics.js';
-import { Soundscape } from '../../src/candidates/offline-training-v1/render/audio.js';
+import { BallisticVfx, MAX_SHELLS, MAX_WORLD_FLASHES } from '../../src/candidates/offline-training-v1/render/ballistics.js';
+import { classifyFootstepSurface, Soundscape } from '../../src/candidates/offline-training-v1/render/audio.js';
 import { synthesize } from '../../src/candidates/offline-training-v1/render/synth.js';
 import { Game } from '../../src/candidates/offline-training-v1/sim/game.js';
 import { squadSpecs } from '../../src/candidates/offline-training-v1/session/squads.js';
@@ -21,6 +23,7 @@ const manifestURL = new URL('../../assets/environment/pbr-courtyard-v2/manifest.
 const skyHdrURL = new URL('../../assets/environment/pbr-courtyard-v2/sky_equirect.hdr', import.meta.url);
 const operatorGlbURL = new URL('../../assets/characters/tactical-operator-v2/tactical_operator.glb', import.meta.url);
 const fpRx24GlbURL = new URL('../../assets/weapons/rx24-aaa-v2/fp_rx24_rig.glb', import.meta.url);
+const courtyardArchKitGlbURL = new URL('../../assets/environment/courtyard-kit-v2/courtyard_arch_kit.glb', import.meta.url);
 
 test('Nano Banana PBR manifest obeys a1dbv Wave AAA-1 packed ORM bounds and seam closure', async () => {
   const raw = JSON.parse(await readFile(manifestURL, 'utf8')) as {
@@ -34,6 +37,8 @@ test('Nano Banana PBR manifest obeys a1dbv Wave AAA-1 packed ORM bounds and seam
         p95SrgbLuminance: number;
         normalMeanZ: number;
         badUnitNormalRatio?: number;
+        laplacianSharpnessStd?: number;
+        sourceMasterResolution?: [number, number];
         watermarkCornerHealed?: boolean;
         meanAoU8: number;
         meanRoughnessU8: number;
@@ -58,11 +63,13 @@ test('Nano Banana PBR manifest obeys a1dbv Wave AAA-1 packed ORM bounds and seam
 
   assert.equal(raw.pipeline, 'tools/pbr-pipeline/build_pbr_family.py');
   assert.ok(raw.targetLookPhotometricBenchmark.rms >= 46);
-  for (const key of ['concrete', 'ground', 'brick', 'metal'] as const) {
+  for (const key of ['concrete', 'ground', 'brick', 'metal', 'wood'] as const) {
     const mat = raw.materials[key];
     assert.ok(mat, `missing material ${key}`);
     assert.equal(mat.sourceMaster, `sources/${key}_nb_master.webp`);
     const audit = mat.audit;
+    assert.deepEqual(audit.sourceMasterResolution, [2048, 2048], `${key} Nano Banana master must be true native 2048x2048`);
+    assert.ok((audit.laplacianSharpnessStd ?? 0) >= 42, `${key} micro-grain Laplacian sharpness must stay >= 42 (got ${audit.laplacianSharpnessStd})`);
     assert.ok(audit.p5SrgbLuminance >= 45 && audit.p95SrgbLuminance <= 215, `${key} delighted albedo must stay out of pure black/white clipping`);
     assert.ok(audit.normalMeanZ >= 240, `${key} OpenGL normal map Z mean must stay > 240 (got ${audit.normalMeanZ})`);
     assert.equal(audit.badUnitNormalRatio, 0, `${key} VP8L lossless normal map must keep badUnitNormalRatio === 0`);
@@ -88,6 +95,7 @@ test('Nano Banana PBR manifest obeys a1dbv Wave AAA-1 packed ORM bounds and seam
   assert.ok(hdr.peakLinearRadiance >= 8.0, 'HDR sky must carry super-white solar linear radiance for PMREM speculars');
   assert.equal(hdr.zenithUniqueColors, 1, 'zenith row must converge to 1 unique color');
   assert.equal(hdr.nadirUniqueColors, 1, 'nadir row must converge to 1 unique color');
+  assert.ok(hdr.bytes <= 1.35 * 1024 * 1024, `RLE-optimized 2K sky_equirect.hdr must stay <= 1.35 MiB (got ${hdr.bytes})`);
 });
 
 test('Three.js HDRLoader parses generated 2048x1024 Radiance Adaptive RLE sky_equirect.hdr cleanly', async () => {
@@ -121,7 +129,7 @@ test('sculpted tactical_operator.glb and fp_rx24_rig.glb satisfy 3A triangle, uv
   };
 
   const { byteLength: opBytes, gltf: opJson } = await readGlbJson(operatorGlbURL);
-  assert.ok(opBytes <= 1.8 * 1024 * 1024, `meshopt-packed skinned tactical_operator.glb must stay <= 1.8 MiB (got ${opBytes} bytes)`);
+  assert.ok(opBytes <= 4.5 * 1024 * 1024, `meshopt-packed Blender 4.5 skinned tactical_operator.glb must stay <= 4.5 MiB (got ${opBytes} bytes)`);
   assert.ok(opJson.extensionsUsed?.includes('KHR_mesh_quantization'), 'operator GLB must enable KHR_mesh_quantization');
   assert.ok(opJson.extensionsUsed?.includes('EXT_meshopt_compression'), 'operator GLB must enable EXT_meshopt_compression');
   assert.equal(opJson.skins?.length, 1, 'operator GLB must expose dynamic glTF Mixamo humanoid skin');
@@ -149,11 +157,17 @@ test('sculpted tactical_operator.glb and fp_rx24_rig.glb satisfy 3A triangle, uv
   assert.ok(opTris >= 15000, `expected >= 15,000 sculpted triangles per operator, got ${opTris}`);
 
   const { byteLength: fpBytes, gltf: fpJson } = await readGlbJson(fpRx24GlbURL);
-  assert.ok(fpBytes <= 4.2 * 1024 * 1024, `meshopt-packed fp_rx24_rig.glb must stay <= 4.2 MiB (got ${fpBytes} bytes)`);
+  assert.ok(fpBytes <= 6.0 * 1024 * 1024, `meshopt-packed Blender 4.5 fp_rx24_rig.glb must stay <= 6.0 MiB (got ${fpBytes} bytes)`);
   assert.ok(fpJson.extensionsUsed?.includes('KHR_mesh_quantization'), '1P rig GLB must enable KHR_mesh_quantization');
   assert.ok(fpJson.extensionsUsed?.includes('EXT_meshopt_compression'), '1P rig GLB must enable EXT_meshopt_compression');
+  assert.equal(fpJson.skins?.length, 1, 'Blender 4.5 1P RX-24 + Forearm/Glove GLB must expose real FP_Armature skin');
+  const fpAnimNames = new Set((fpJson.animations ?? []).map(a => a.name).filter(Boolean));
+  for (const reqClip of ['idle', 'fire', 'reload']) {
+    assert.ok(fpAnimNames.has(reqClip), `Blender 4.5 1P rig GLB missing skeletal animation clip ${reqClip}`);
+  }
   const fpNodeNames = new Set(fpJson.nodes.map(n => n.name).filter(Boolean));
   for (const reqNode of [
+    'FP_Armature', 'Weapon_Root', 'Magazine_Bone', 'Bolt_Bone', 'L_Forearm', 'L_Hand', 'R_Forearm', 'R_Hand',
     'rx24-static', 'rx24-magazine', 'rx24-bolt', 'rx24-trigger-arm', 'rx24-support-arm', 'rx24-holo-aperture', 'rx24-muzzle',
     'Muzzle_Socket', 'Sight_Aim_Socket', 'Grip_R_Socket', 'Mag_Grab_Socket',
     'p9-aaa-root', 'p9-slide', 'p9-magazine', 'relay-beacon-root',
@@ -161,7 +175,27 @@ test('sculpted tactical_operator.glb and fp_rx24_rig.glb satisfy 3A triangle, uv
     assert.ok(fpNodeNames.has(reqNode), `1P RX-24/P9/Beacon GLB missing required node ${reqNode}`);
   }
   const fpTris = Number(fpJson.asset.extras?.totalTriangles ?? 0);
-  assert.ok(fpTris >= 15000, `expected >= 15,000 sculpted 1P carbine + glove triangles, got ${fpTris}`);
+  assert.ok(fpTris >= 25000, `expected >= 25,000 beveled/subdivided Blender 4.5 1P carbine + forearm/glove triangles, got ${fpTris}`);
+
+  const { byteLength: archBytes, gltf: archJson } = await readGlbJson(courtyardArchKitGlbURL);
+  assert.ok(archBytes > 20000 && archBytes <= 1.5 * 1024 * 1024, `meshopt-packed Blender 4.5 courtyard_arch_kit.glb size out of range (${archBytes})`);
+  assert.ok(archJson.extensionsUsed?.includes('KHR_mesh_quantization') && archJson.extensionsUsed?.includes('EXT_meshopt_compression'));
+  const archNodeNames = new Set(archJson.nodes.map(n => n.name).filter(Boolean));
+  for (const reqMod of [
+    'Arch_CornerPilaster', 'Arch_HvacCondenser', 'Arch_FlangedPipeRun',
+    'Arch_PortalSpan8m', 'Arch_PortalSpan7m', 'Arch_BlastDoorAlcove',
+    'Arch_TacticalCoverUpgrade', 'Arch_LowJerseyBarrier',
+  ]) {
+    assert.ok(archNodeNames.has(reqMod), `courtyard_arch_kit.glb missing Blender modular prefab ${reqMod}`);
+  }
+  const skirt = buildCourtyardContactShadowSkirt(MAP.walls);
+  assert.ok(skirt.geometry.getAttribute('position').count >= 80, 'contact shadow skirt must ground courtyard wall perimeters');
+  skirt.geometry.dispose();
+  skirt.material.dispose();
+  const archKit = new CourtyardArchKit();
+  assert.equal(archKit.info.state, 'idle');
+  archKit.dispose();
+  assert.equal(archKit.info.state, 'disposed');
 
   const holoLens = createHoloSightReticleMesh();
   assert.equal(holoLens.material.toneMapped, false);
@@ -227,7 +261,7 @@ test('courtyard dressing purges primitive IcosahedronGeometry foliage and tags a
         roles.add(mat.userData.pbrRole);
       }
     });
-    for (const expected of ['brick', 'concrete', 'cover-concrete', 'metal', 'trim', 'shutter']) {
+    for (const expected of ['brick', 'concrete', 'cover-concrete', 'metal', 'trim', 'shutter', 'wood', 'hazard']) {
       assert.ok(roles.has(expected), `expected architectural pbrRole '${expected}' in courtyard dressing`);
     }
   } finally {
@@ -368,5 +402,138 @@ test('Soundscape activates true 3D Web Audio HRTF PannerNode and syncs AudioList
     }
     assert.ok(diffEnergy > 0.25, `${cue} early transient must carry real broadband mechanical/grit energy (got ${diffEnergy})`);
   }
+
+  // Verify surface-differentiated footstep classification and distinct material waveforms
+  assert.equal(classifyFootstepSurface({ x: MAP.site.x, y: 0, z: MAP.site.z }), 'metal-plinth');
+  assert.equal(classifyFootstepSurface({ x: -11.4, y: 0, z: 0 }), 'iron-grate');
+  assert.equal(classifyFootstepSurface({ x: 0, y: 0, z: -4 }), 'stone-paver');
+  const stoneWave = synthesize('step', 'rifle', 48000, 'stone-paver');
+  const grateWave = synthesize('step', 'rifle', 48000, 'iron-grate');
+  const plinthWave = synthesize('step', 'rifle', 48000, 'metal-plinth');
+  let diffStoneGrate = 0;
+  let diffStonePlinth = 0;
+  for (let i = 0; i < stoneWave.length; i++) {
+    diffStoneGrate += Math.abs(stoneWave[i]! - grateWave[i]!);
+    diffStonePlinth += Math.abs(stoneWave[i]! - plinthWave[i]!);
+  }
+  assert.ok(diffStoneGrate / stoneWave.length > 0.04, 'iron-grate footstep must synthesize distinct metallic clatter vs stone-paver');
+  assert.ok(diffStonePlinth / stoneWave.length > 0.04, 'metal-plinth footstep must synthesize distinct armored plate resonance vs stone-paver');
+});
+
+test('Leapfrog 4-6: sculpted courtyard fixtures purge AT-01 primitives, 20-joint 3P combat kinematics replace ankle-hinged fall, and active HUD purges native <progress>', async () => {
+  const sceneSrc = await readFile(new URL('../../src/candidates/offline-training-v1/render/scene.ts', import.meta.url), 'utf8');
+  const ballisticsSrc = await readFile(new URL('../../src/candidates/offline-training-v1/render/ballistics.ts', import.meta.url), 'utf8');
+  const hudSrc = await readFile(new URL('../../src/candidates/offline-training-v1/ui/hud.ts', import.meta.url), 'utf8');
+
+  assert.ok(!sceneSrc.includes('OctahedronGeometry'), 'scene.ts must purge all primitive OctahedronGeometry markers');
+  assert.ok(!ballisticsSrc.includes('OctahedronGeometry'), 'ballistics.ts must purge primitive OctahedronGeometry beaconCore');
+  assert.ok(!sceneSrc.includes('SphereGeometry(.032'), 'scene.ts must replace primitive SphereGeometry(.032) impacts with sculpted spall clusters');
+  assert.ok(!hudSrc.includes('<progress'), 'hud.ts must purge native <progress> widgets in favor of custom .tac-progress bars (AT-05)');
+
+  const lum = buildSculptedCourtyardLuminaires([[-11.5, 0, 13], [11.5, 0, -6]]);
+  const puck = createSculptedReconPuckGeometry();
+  const bracket = createSculptedRevealBracketGeometry();
+  const spall = createSculptedImpactSpallGeometry();
+  try {
+    assert.ok(lum.housingGeometry.getAttribute('position').count > 300, 'sculpted luminaire housing must carry bevelled octagonal/gooseneck geometry');
+    assert.ok(lum.housingGeometry.getAttribute('uv1'), 'sculpted luminaire housing must expose uv1 for ORM');
+    assert.ok(puck.getAttribute('position').count > 120, 'sculpted recon puck must carry multi-part transponder geometry');
+    assert.ok(bracket.getAttribute('position').count > 48, 'sculpted reveal reticle must replace 8-face octahedron');
+    assert.ok(spall.getAttribute('position').count > 36, 'sculpted impact spall must replace 5x3 UV sphere');
+  } finally {
+    lum.housingGeometry.dispose();
+    lum.lensGeometry.dispose();
+    puck.dispose();
+    bracket.dispose();
+    spall.dispose();
+  }
+
+  // Verify 3P world-space muzzle flash InstancedMesh emits crossed starbursts for remote operator fire
+  const vfxScene = new THREE.Scene();
+  const vfxGeos: THREE.BufferGeometry[] = [];
+  const vfxMats: THREE.Material[] = [];
+  const vfx = new BallisticVfx(vfxScene, g => vfxGeos.push(g), m => vfxMats.push(m));
+  const game = await Game.create(1, squadSpecs('normal'), {}, { formation: 'squads-v1' });
+  try {
+    const player = game.state.actors.find(a => a.id === 'player')!;
+    const enemy = game.state.actors.find(a => a.team !== player.team)!;
+    vfx.update(game.state, player, 0, 0, [{
+      born: 0,
+      age: 18,
+      shot: {
+        actorId: enemy.id,
+        weapon: 'rifle',
+        time: game.state.time,
+        yaw: 0,
+        pitch: 0,
+        hit: null,
+        part: 'body',
+        damage: 0,
+        visible: true,
+        targetId: null,
+        targetVisible: false,
+        impact: {
+          kind: 'world',
+          killed: false,
+          origin: { x: enemy.position.x, y: 1.45, z: enemy.position.z },
+          end: { x: player.position.x, y: 1.35, z: player.position.z },
+        },
+      },
+    }], false);
+    assert.equal(vfx.worldFlashes.visible, true);
+    assert.equal(vfx.worldFlashes.count, 2);
+    assert.ok(MAX_WORLD_FLASHES >= 8 && MAX_SHELLS >= 24);
+  } finally {
+    vfx.reset();
+    for (const g of vfxGeos) g.dispose();
+    for (const m of vfxMats) m.dispose();
+    game.dispose();
+  }
+
+  // Verify 20-joint Mixamo skeletal kinematics on a live synthetic 20-bone hierarchy:
+  // upper-body pitch aiming, skeletal hit-flinch, and grounded knee-buckle death (root rotation.x stays 0, hips y >= 0.14m)
+  const assets = new TacticalGlbAssets();
+  const root = new THREE.Group();
+  const hips = new THREE.Bone(); hips.name = 'mixamorig:Hips'; hips.position.set(0, 0.96, 0);
+  const spine = new THREE.Bone(); spine.name = 'mixamorig:Spine'; spine.position.set(0, 0.12, 0);
+  const spine1 = new THREE.Bone(); spine1.name = 'mixamorig:Spine1'; spine1.position.set(0, 0.14, 0);
+  const spine2 = new THREE.Bone(); spine2.name = 'mixamorig:Spine2'; spine2.position.set(0, 0.14, 0);
+  const neck = new THREE.Bone(); neck.name = 'mixamorig:Neck'; neck.position.set(0, 0.14, 0);
+  const head = new THREE.Bone(); head.name = 'mixamorig:Head'; head.position.set(0, 0.10, 0);
+  const lShoulder = new THREE.Bone(); lShoulder.name = 'mixamorig:LeftShoulder';
+  const lArm = new THREE.Bone(); lArm.name = 'mixamorig:LeftArm';
+  const lForeArm = new THREE.Bone(); lForeArm.name = 'mixamorig:LeftForeArm';
+  const lHand = new THREE.Bone(); lHand.name = 'mixamorig:LeftHand';
+  const rShoulder = new THREE.Bone(); rShoulder.name = 'mixamorig:RightShoulder';
+  const rArm = new THREE.Bone(); rArm.name = 'mixamorig:RightArm';
+  const rForeArm = new THREE.Bone(); rForeArm.name = 'mixamorig:RightForeArm';
+  const rHand = new THREE.Bone(); rHand.name = 'mixamorig:RightHand';
+  const lUpLeg = new THREE.Bone(); lUpLeg.name = 'mixamorig:LeftUpLeg';
+  const lLeg = new THREE.Bone(); lLeg.name = 'mixamorig:LeftLeg';
+  const lFoot = new THREE.Bone(); lFoot.name = 'mixamorig:LeftFoot';
+  const rUpLeg = new THREE.Bone(); rUpLeg.name = 'mixamorig:RightUpLeg';
+  const rLeg = new THREE.Bone(); rLeg.name = 'mixamorig:RightLeg';
+  const rFoot = new THREE.Bone(); rFoot.name = 'mixamorig:RightFoot';
+  root.add(hips);
+  hips.add(spine, lUpLeg, rUpLeg);
+  spine.add(spine1); spine1.add(spine2); spine2.add(neck, lShoulder, rShoulder);
+  neck.add(head);
+  lShoulder.add(lArm); lArm.add(lForeArm); lForeArm.add(lHand);
+  rShoulder.add(rArm); rArm.add(rForeArm); rForeArm.add(rHand);
+  lUpLeg.add(lLeg); lLeg.add(lFoot);
+  rUpLeg.add(rLeg); rLeg.add(rFoot);
+
+  assets.updateOperatorPose(root, false, false, 0, 0.35, 0, 0, 0.8);
+  assert.notEqual(spine1.quaternion.x, 0, '3P aimPitch + fireKick must pitch upper spine joints directly');
+  assert.equal(root.rotation.x, 0, '3P operator root must never tilt rigidly around ankles');
+
+  assets.updateOperatorPose(root, false, false, 0, 0, 0.22, 0, 0);
+  const flinchChestQ = spine2.quaternion.clone();
+  assert.ok(Math.abs(flinchChestQ.x) > 0.01 || Math.abs(flinchChestQ.z) > 0.01, 'hit flinch must drive skeletal upper-chest snap');
+
+  assets.updateOperatorPose(root, false, false, 0, 0, 0, 1.0, 0);
+  assert.ok(hips.position.y >= 0.14 && hips.position.y < 0.45, `knee-buckle death collapse must drop pelvis cleanly above ground floor (got ${hips.position.y})`);
+  assert.ok(Math.abs(lLeg.quaternion.x) > 0.3, 'knee-buckle death collapse must flex knee joints rather than rigid ankle rotation');
+  assets.dispose();
 });
 

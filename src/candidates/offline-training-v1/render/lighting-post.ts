@@ -88,7 +88,7 @@ export function createLightingPost(renderer:THREE.WebGLRenderer,scene:THREE.Scen
   ao.noiseTexture=new THREE.DataTexture(new Float32Array([.13,-.71,.39,-.23,.89,.47,-.53,.07,-.37,.67,-.97,.31,.59,-.11,.79,-.43]),4,4,THREE.RedFormat,THREE.FloatType);
   ao.noiseTexture.wrapS=ao.noiseTexture.wrapT=THREE.RepeatWrapping;ao.noiseTexture.needsUpdate=true;
   ao.ssaoMaterial.uniforms['tNoise']!.value=ao.noiseTexture;
-  ao.kernelRadius=.86;ao.minDistance=.0008;ao.maxDistance=.018;
+  ao.kernelRadius=1.05;ao.minDistance=.0006;ao.maxDistance=.026;
   const grade=new ShaderPass({
     uniforms:{tDiffuse:{value:null},uTexel:{value:new THREE.Vector2(1/1280,1/720)}},
     vertexShader:'varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',

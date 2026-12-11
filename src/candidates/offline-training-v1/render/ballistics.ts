@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createSculptedRevealBracketGeometry } from './courtyard-sculpted-fixtures.js';
 import type { ShotEffect } from './feedback.js';
 import { SECOND, type Actor, type GameState } from '../sim/types.js';
 
@@ -6,6 +7,7 @@ export const MAX_TRACERS = 16;
 export const MAX_SPARKS = 64;
 export const MAX_DECALS = 24;
 export const MAX_SHELLS = 24;
+export const MAX_WORLD_FLASHES = 8;
 
 // Preallocated module-level scratch math objects: zero per-frame heap allocations in View.render().
 const scratchMat4 = new THREE.Matrix4();
@@ -321,13 +323,16 @@ export function createSoftSmokeCloudMaterial(): THREE.ShaderMaterial {
         float radial = 1.0 - smoothstep(0.14, 0.96, r + (nDetail - 0.50) * 0.46);
         float gaussian = exp(-r * r * 2.35);
         float density = clamp(mix(radial, gaussian, 0.42) * (0.68 + 0.58 * nDetail), 0.0, 1.0);
-        float groundSoft = smoothstep(-0.04, 0.46, vWorldY);
-        float camSoft = smoothstep(0.18, 0.85, vViewDist);
-        float alpha = clamp(density * uOpacity * 0.54 * groundSoft * camSoft, 0.0, 0.86);
+        float groundSoft = smoothstep(0.02, 0.72, vWorldY);
+        float camSoft = smoothstep(0.25, 1.15, vViewDist);
+        float alpha = clamp(density * uOpacity * 0.38 * groundSoft * camSoft, 0.0, 0.78);
         if (alpha < 0.006) discard;
 
-        // Warm directional solar top/right scattering + cool inner cumulus self-shadow
-        float sunLit = clamp(0.45 + 0.32 * p.y + 0.22 * p.x + 0.28 * vHeightNorm + (nMacro - 0.5) * 0.38, 0.0, 1.0);
+        // True 3D spherical cumulus normal + directional solar scattering (eliminates flat sprite look!)
+        float nz = sqrt(max(0.0, 1.0 - min(1.0, dot(p, p))));
+        vec3 puffN = normalize(vec3(p.x + (nMacro - 0.5) * 0.55, p.y + (nFine - 0.5) * 0.45, nz));
+        float sunDot = dot(puffN, normalize(vec3(0.48, 0.72, 0.50)));
+        float sunLit = clamp(0.46 + 0.42 * sunDot + 0.20 * vHeightNorm, 0.0, 1.0);
         vec3 warmRim = uTint * vec3(1.04, 1.01, 0.96);
         vec3 col = mix(uShade, warmRim, smoothstep(0.15, 0.88, sunLit));
         gl_FragColor = vec4(col, alpha);
@@ -499,29 +504,26 @@ function createMuzzleBurstMaterial(axialJet: boolean): THREE.ShaderMaterial {
         if (r > 0.98) discard;
         float ang = atan(p.y, p.x) + uSeed;
 
-        // Razor-sharp 6-fin supersonic muzzle-brake starburst (deep dark valleys between all 6 fins, zero circular blob!)
-        float finShape = pow(abs(cos(ang * 3.0)), 22.0);
-        float finSpine = pow(abs(cos(ang * 3.0)), 64.0);
-        float lobe6 = finShape
-                    * (0.88 + 0.24 * sin(r * 15.0 - uSeed * 3.0))
-                    * exp(-r * 1.22) * smoothstep(0.015, 0.10, r);
-        float spine6 = finSpine * exp(-r * 1.05) * smoothstep(0.01, 0.08, r);
-        float core = exp(-r * 16.5);
-        float corona = exp(-r * 7.5) * 0.04;
+        // Compact turbulent 3-port compensator gas flash (organic FBM flame plumes, zero giant 2D snowflake!)
+        float turb = sin(ang * 5.0 + uSeed * 2.3) * 0.35 + cos(ang * 11.0 - r * 9.0 + uSeed * 4.1) * 0.25;
+        float portSide = pow(abs(cos(ang)), 4.5) * 0.85 + pow(max(0.0, sin(ang)), 5.0) * 0.65;
+        float plume = (0.35 + 0.65 * portSide) * exp(-r * (2.35 - turb * 0.65)) * smoothstep(0.02, 0.14, r);
+        float core = exp(-r * 11.5);
+        float corona = exp(-r * 4.8) * 0.16;
 
-        float sector = floor((ang + 3.14159) / 0.15708);
+        float sector = floor((ang + 3.14159) / 0.22);
         float spRand = hash12(vec2(sector, floor(uSeed * 10.0)));
-        float sparkPos = 0.36 + spRand * 0.54;
-        float spark = step(0.52, spRand) * exp(-abs(r - sparkPos) * 32.0) * finShape * 1.85;
+        float sparkPos = 0.28 + spRand * 0.48;
+        float spark = step(0.58, spRand) * exp(-abs(r - sparkPos) * 34.0) * (0.4 + portSide) * 1.35;
 
-        float edgeFade = 1.0 - smoothstep(0.80, 0.99, r);
-        float mask = (core * 2.1 + lobe6 * 2.15 + spine6 * 1.45 + corona + spark) * edgeFade * uFlash;
-        if (mask < 0.010) discard;
+        float edgeFade = 1.0 - smoothstep(0.68, 0.96, r);
+        float mask = (core * 2.2 + plume * 1.85 + corona + spark) * edgeFade * uFlash;
+        if (mask < 0.012) discard;
 
-        vec3 col = vec3(8.5, 7.2, 5.2) * (core + spine6 * 0.85)
-                 + vec3(5.8, 2.35, 0.36) * (lobe6 * 2.15)
-                 + vec3(2.4, 0.85, 0.12) * corona
-                 + vec3(6.4, 4.0, 1.4) * spark;
+        vec3 col = vec3(8.2, 6.9, 4.8) * core
+                 + vec3(5.6, 2.30, 0.34) * (plume * 1.9)
+                 + vec3(2.8, 1.05, 0.18) * corona
+                 + vec3(6.2, 3.8, 1.2) * spark;
         gl_FragColor = vec4(col * uFlash, clamp(mask, 0.0, 1.0));
       }
     `,
@@ -530,6 +532,7 @@ function createMuzzleBurstMaterial(axialJet: boolean): THREE.ShaderMaterial {
 
 export class BallisticVfx {
   readonly muzzleStar = new THREE.Group();
+  readonly worldFlashes: THREE.InstancedMesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   readonly tracers: THREE.InstancedMesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
   readonly sparks: THREE.InstancedMesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
   readonly decals: THREE.InstancedMesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
@@ -538,10 +541,11 @@ export class BallisticVfx {
 
   private readonly muzzleRadialMat: THREE.ShaderMaterial;
   private readonly muzzleJetMat: THREE.ShaderMaterial;
+  private readonly worldFlashMat: THREE.ShaderMaterial;
   private readonly beaconPillar: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
   private readonly beaconRing: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
   private readonly beaconPylon: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshStandardMaterial>;
-  private readonly beaconCore: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>;
+  private readonly beaconCore: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private readonly beaconGimbalA: THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>;
   private readonly beaconGimbalB: THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>;
 
@@ -562,17 +566,17 @@ export class BallisticVfx {
     this.muzzleRadialMat = createMuzzleBurstMaterial(false);
     this.muzzleJetMat = createMuzzleBurstMaterial(true);
 
-    const radialGeo = new THREE.PlaneGeometry(0.88, 0.88);
+    const radialGeo = new THREE.PlaneGeometry(0.28, 0.24);
     const radialDisc = new THREE.Mesh(radialGeo, this.muzzleRadialMat);
-    radialDisc.position.set(-0.014, 0.010, -0.058);
-    radialDisc.rotation.set(-0.06, 0.15, 0);
+    radialDisc.position.set(0.008, 0.022, -0.062);
+    radialDisc.rotation.set(-0.08, 0.24, 0);
     radialDisc.renderOrder = 12;
     radialDisc.userData.noShadow = true;
 
-    const jetGeo = new THREE.PlaneGeometry(0.54, 0.24);
+    const jetGeo = new THREE.PlaneGeometry(0.42, 0.16);
     // Shift plane so U=0 starts at flash hider exit (z=0) and U=1 shoots forward along -Z
     jetGeo.rotateY(Math.PI * 0.5);
-    jetGeo.translate(0, 0, -0.26);
+    jetGeo.translate(0.012, 0.024, -0.22);
     const jetA = new THREE.Mesh(jetGeo, this.muzzleJetMat);
     const jetB = new THREE.Mesh(jetGeo, this.muzzleJetMat);
     jetA.rotation.z = Math.PI * 0.22;
@@ -582,10 +586,10 @@ export class BallisticVfx {
     jetA.userData.noShadow = true;
     jetB.userData.noShadow = true;
 
-    const radialInnerGeo = new THREE.PlaneGeometry(0.62, 0.62);
+    const radialInnerGeo = new THREE.PlaneGeometry(0.20, 0.18);
     const radialInner = new THREE.Mesh(radialInnerGeo, this.muzzleRadialMat);
-    radialInner.rotation.set(-0.06, 0.15, 0); // Phase-locked with radialDisc so 6 fins stay razor-sharp in 3D parallax!
-    radialInner.position.set(-0.014, 0.010, -0.096);
+    radialInner.rotation.set(0.18, -0.32, 0.45);
+    radialInner.position.set(0.010, 0.024, -0.098);
     radialInner.renderOrder = 12;
     radialInner.userData.noShadow = true;
 
@@ -595,6 +599,20 @@ export class BallisticVfx {
     trackGeometry(jetGeo);
     trackMaterial(this.muzzleRadialMat);
     trackMaterial(this.muzzleJetMat);
+
+    // 1b. Pooled 3P world-space crossed 6-fin HDR muzzle starbursts for squad operators & observer camera
+    const worldFlashGeo = new THREE.PlaneGeometry(0.68, 0.68);
+    this.worldFlashMat = createMuzzleBurstMaterial(false);
+    this.worldFlashes = new THREE.InstancedMesh(worldFlashGeo, this.worldFlashMat, MAX_WORLD_FLASHES * 2);
+    this.worldFlashes.frustumCulled = false;
+    this.worldFlashes.visible = false;
+    this.worldFlashes.count = 0;
+    this.worldFlashes.renderOrder = 11;
+    this.worldFlashes.userData.lightingCue = true;
+    this.worldFlashes.userData.noShadow = true;
+    scene.add(this.worldFlashes);
+    trackGeometry(worldFlashGeo);
+    trackMaterial(this.worldFlashMat);
 
     // 2. Pooled high-velocity ballistic tracers (1 single InstancedMesh draw when active)
     const tracerGeo = new THREE.BoxGeometry(0.0045, 0.0045, 1.0);
@@ -694,7 +712,7 @@ export class BallisticVfx {
     this.beaconPylon.position.y = 0.54;
     this.beaconPylon.userData.noShadow = true;
 
-    const coreGeo = new THREE.OctahedronGeometry(0.28, 0);
+    const coreGeo = createSculptedRevealBracketGeometry();
     const coreMat = new THREE.MeshBasicMaterial({ color: 0xffd888 });
     coreMat.toneMapped = false;
     this.beaconCore = new THREE.Mesh(coreGeo, coreMat);
@@ -767,6 +785,9 @@ export class BallisticVfx {
     let tracerIdx = 0;
     let sparkIdx = 0;
     let shellIdx = 0;
+    let worldFlashIdx = 0;
+    let maxWorldFlash = 0;
+    let worldFlashSeed = 0;
     let decalsDirty = false;
 
     for (let i = 0; i < effects.length; i++) {
@@ -834,6 +855,44 @@ export class BallisticVfx {
         scratchColor.setRGB(glint, 0.79 * glint, 0.37 * glint);
         this.shells.setColorAt(shellIdx, scratchColor);
         shellIdx++;
+      }
+
+      // 3P world-space crossed muzzle starburst flash on remote operators & observer shots (0..78ms)
+      if (e.age < 78 && worldFlashIdx + 1 < MAX_WORLD_FLASHES * 2 && (observing || shot.actorId !== player.id)) {
+        const flashStrength = 1 - e.age / 78;
+        if (flashStrength > maxWorldFlash) {
+          maxWorldFlash = flashStrength;
+          worldFlashSeed = ((shot.time ^ actorIdHash(shot.actorId)) % 997) * 0.17;
+        }
+        scratchDir.set(
+          impact.end.x - impact.origin.x,
+          impact.end.y - impact.origin.y,
+          -(impact.end.z - impact.origin.z),
+        );
+        const rayLen = scratchDir.length() || 1;
+        scratchDir.multiplyScalar(1 / rayLen);
+        scratchPos.set(
+          impact.origin.x + scratchDir.x * 0.56,
+          impact.origin.y - 0.11 + scratchDir.y * 0.56,
+          -impact.origin.z + scratchDir.z * 0.56,
+        );
+        const fScale = (shot.weapon === 'pistol' ? 0.56 : 0.78) * (0.68 + flashStrength * 0.42);
+        scratchScale.set(fScale, fScale, fScale);
+        scratchQuat.setFromUnitVectors(scratchForward, scratchDir);
+        scratchEuler.set(0, 0, (shot.time * 0.83) % 6.28318);
+        const rollQ = scratchMat4.makeRotationFromEuler(scratchEuler);
+        scratchMat4.makeRotationFromQuaternion(scratchQuat).multiply(rollQ);
+        scratchQuat.setFromRotationMatrix(scratchMat4);
+        scratchMat4.compose(scratchPos, scratchQuat, scratchScale);
+        this.worldFlashes.setMatrixAt(worldFlashIdx++, scratchMat4);
+
+        // Crossed parallax starburst fin plane tilted 58 deg so side-on observer views read full 3D plasma burst
+        scratchEuler.set(0.32, 1.02, (shot.time * 0.83 + 0.52) % 6.28318);
+        const crossQ = scratchMat4.makeRotationFromEuler(scratchEuler);
+        scratchMat4.makeRotationFromQuaternion(scratchQuat).multiply(crossQ);
+        scratchQuat.setFromRotationMatrix(scratchMat4);
+        scratchMat4.compose(scratchPos, scratchQuat, scratchScale);
+        this.worldFlashes.setMatrixAt(worldFlashIdx++, scratchMat4);
       }
 
       // High-visibility muzzle-to-impact ballistic tracer beam (0..135ms)
@@ -956,6 +1015,14 @@ export class BallisticVfx {
       if (this.shells.instanceColor) this.shells.instanceColor.needsUpdate = true;
     }
 
+    this.worldFlashes.count = worldFlashIdx;
+    this.worldFlashes.visible = worldFlashIdx > 0;
+    if (worldFlashIdx > 0) {
+      this.worldFlashMat.uniforms['uFlash']!.value = Math.min(1.28, 0.52 + maxWorldFlash * 0.76);
+      this.worldFlashMat.uniforms['uSeed']!.value = worldFlashSeed;
+      this.worldFlashes.instanceMatrix.needsUpdate = true;
+    }
+
     if (decalsDirty) {
       this.decals.count = this.decalCount;
       this.decals.visible = this.decalCount > 0;
@@ -1038,6 +1105,8 @@ export class BallisticVfx {
 
   reset() {
     this.muzzleStar.visible = false;
+    this.worldFlashes.count = 0;
+    this.worldFlashes.visible = false;
     this.tracers.count = 0;
     this.tracers.visible = false;
     this.sparks.count = 0;

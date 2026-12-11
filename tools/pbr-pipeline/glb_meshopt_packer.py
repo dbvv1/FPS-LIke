@@ -449,8 +449,8 @@ def quantize_pack_glb(
 
     def _box_ch(bb: list[float]) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
         cx, cy, cz = 0.5 * (bb[0] + bb[3]), 0.5 * (bb[1] + bb[4]), 0.5 * (bb[2] + bb[5])
-        hx, hy, hz = max(0.5 * (bb[3] - bb[0]), 1e-4), max(0.5 * (bb[4] - bb[1]), 1e-4), max(0.5 * (bb[5] - bb[2]), 1e-4)
-        return (cx, cy, cz), (hx, hy, hz)
+        h_iso = max(0.5 * (bb[3] - bb[0]), 0.5 * (bb[4] - bb[1]), 0.5 * (bb[5] - bb[2]), 1e-4)
+        return (cx, cy, cz), (h_iso, h_iso, h_iso)
 
     used_uv_transform = False
     for mi, mesh in enumerate(meshes):

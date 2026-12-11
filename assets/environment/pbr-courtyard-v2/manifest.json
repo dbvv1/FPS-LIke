@@ -12,228 +12,310 @@
     "concrete": {
       "sourceMaster": "sources/concrete_nb_master.webp",
       "audit": {
-        "rawBoundarySeamRmseU8": 14.242,
+        "rawBoundarySeamRmseU8": 10.97,
         "postBoundarySeamRmseU8": 0.0,
         "medianSrgbLuminance": 147.7,
-        "p5SrgbLuminance": 132.13,
-        "p95SrgbLuminance": 159.13,
-        "normalMeanZ": 248.49,
+        "p5SrgbLuminance": 119.2,
+        "p95SrgbLuminance": 170.7,
+        "laplacianSharpnessStd": 59.76,
+        "normalMeanZ": 246.72,
         "badUnitNormalRatio": 0.0,
-        "meanAoU8": 230.79,
-        "meanRoughnessU8": 197.35,
+        "meanAoU8": 230.27,
+        "meanRoughnessU8": 197.43,
         "meanMetallicU8": 0.0,
         "seamVsAdjRatioX": 0.0,
         "seamVsAdjRatioY": 0.0,
         "watermarkCornerHealed": true,
-        "watermarkBeforeBrMaxU8": 179.84,
-        "watermarkAfterBrMaxU8": 179.84,
-        "interiorP99U8": 167.13,
+        "watermarkBeforeBrMaxU8": 227.34,
+        "watermarkAfterBrMaxU8": 231.41,
+        "interiorP99U8": 188.56,
+        "sourceMasterResolution": [
+          2048,
+          2048
+        ],
         "issues": []
       },
       "files": {
         "albedo": {
           "file": "concrete_albedo.webp",
           "size": [
-            1024,
-            1024
+            2048,
+            2048
           ],
           "encoding": "vp8-srgb",
           "channels": 3,
-          "bytes": 162754,
-          "sha256": "f0622865d2caf1b354852878f91f64bdef36993a75100a19ce83701260f5bd5d"
+          "bytes": 678682,
+          "sha256": "afa56bae54860d2cc46a675b8940c7da4c9a4e9ce217435913f938ec53084de3"
         },
         "normal": {
           "file": "concrete_normal.webp",
           "size": [
-            512,
-            512
+            1024,
+            1024
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 478388,
-          "sha256": "d76238530310d0021fbecf655502a64e25d9860003cf9d813f89e630f8ec0d91"
+          "bytes": 1127214,
+          "sha256": "1d8c73e1ed4aba360bf44ae80a6e22ce3eafa230301e5510a3b6fab4b8eea947"
         },
         "orm": {
           "file": "concrete_orm.webp",
           "size": [
-            512,
-            512
+            1024,
+            1024
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 181096,
-          "sha256": "bff999ded1131c2e1dc06fb018f7205dca3890114a070743eb75b12900a899b8"
+          "bytes": 335498,
+          "sha256": "395474a57754a676b4748ca75463c8a32396c5620a77f2657a4f9449f1527dd4"
         }
       }
     },
     "ground": {
       "sourceMaster": "sources/ground_nb_master.webp",
       "audit": {
-        "rawBoundarySeamRmseU8": 32.265,
+        "rawBoundarySeamRmseU8": 20.166,
         "postBoundarySeamRmseU8": 0.0,
-        "medianSrgbLuminance": 144.55,
-        "p5SrgbLuminance": 115.77,
-        "p95SrgbLuminance": 153.26,
-        "normalMeanZ": 250.34,
+        "medianSrgbLuminance": 143.74,
+        "p5SrgbLuminance": 111.81,
+        "p95SrgbLuminance": 161.38,
+        "laplacianSharpnessStd": 42.23,
+        "normalMeanZ": 248.73,
         "badUnitNormalRatio": 0.0,
-        "meanAoU8": 237.15,
-        "meanRoughnessU8": 183.58,
+        "meanAoU8": 232.41,
+        "meanRoughnessU8": 184.17,
         "meanMetallicU8": 0.0,
         "seamVsAdjRatioX": 0.0,
         "seamVsAdjRatioY": 0.0,
         "watermarkCornerHealed": true,
-        "watermarkBeforeBrMaxU8": 162.92,
-        "watermarkAfterBrMaxU8": 165.84,
-        "interiorP99U8": 153.92,
+        "watermarkBeforeBrMaxU8": 249.33,
+        "watermarkAfterBrMaxU8": 253.41,
+        "interiorP99U8": 224.09,
+        "sourceMasterResolution": [
+          2048,
+          2048
+        ],
         "issues": []
       },
       "files": {
         "albedo": {
           "file": "ground_albedo.webp",
           "size": [
-            1024,
-            1024
+            2048,
+            2048
           ],
           "encoding": "vp8-srgb",
           "channels": 3,
-          "bytes": 117230,
-          "sha256": "fdfe130251f46edab0933357dce5c8c106597743dbddc27cad322023d66f1cac"
+          "bytes": 599844,
+          "sha256": "51e177e028d831ee1dbe0c3ef6de5cb06971d68fb2385c33815eb35484c71fea"
         },
         "normal": {
           "file": "ground_normal.webp",
           "size": [
-            512,
-            512
+            1024,
+            1024
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 401284,
-          "sha256": "b9af93001f6a2ea76e55baf8dee06cb057dce744c09340ec2e30e7c45b5d68fd"
+          "bytes": 1052696,
+          "sha256": "44952b6301747c054eb4b85029cc34224534d517bf2632ad87bf2dc25ac05041"
         },
         "orm": {
           "file": "ground_orm.webp",
           "size": [
-            512,
-            512
+            1024,
+            1024
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 150510,
-          "sha256": "0cc0ca38ab6dc2371616ff73ce23f68a318d821171881fe6fef461ddfbde7bde"
+          "bytes": 288798,
+          "sha256": "89eaa3b28b9f7a12b55edd71e1be4e02d62140dc650e57fad3c8f6f3f9d354a8"
         }
       }
     },
     "brick": {
       "sourceMaster": "sources/brick_nb_master.webp",
       "audit": {
-        "rawBoundarySeamRmseU8": 33.99,
-        "postBoundarySeamRmseU8": 0.357,
-        "medianSrgbLuminance": 104.25,
-        "p5SrgbLuminance": 78.5,
-        "p95SrgbLuminance": 152.45,
-        "normalMeanZ": 250.61,
+        "rawBoundarySeamRmseU8": 13.07,
+        "postBoundarySeamRmseU8": 0.151,
+        "medianSrgbLuminance": 103.68,
+        "p5SrgbLuminance": 68.28,
+        "p95SrgbLuminance": 126.03,
+        "laplacianSharpnessStd": 42.48,
+        "normalMeanZ": 248.75,
         "badUnitNormalRatio": 0.0,
-        "meanAoU8": 232.94,
-        "meanRoughnessU8": 204.7,
+        "meanAoU8": 231.55,
+        "meanRoughnessU8": 205.04,
         "meanMetallicU8": 0.0,
-        "seamVsAdjRatioX": 0.033,
-        "seamVsAdjRatioY": 0.052,
+        "seamVsAdjRatioX": 0.005,
+        "seamVsAdjRatioY": 0.004,
         "watermarkCornerHealed": true,
-        "watermarkBeforeBrMaxU8": 186.51,
-        "watermarkAfterBrMaxU8": 183.51,
-        "interiorP99U8": 169.67,
+        "watermarkBeforeBrMaxU8": 227.01,
+        "watermarkAfterBrMaxU8": 218.79,
+        "interiorP99U8": 167.37,
+        "sourceMasterResolution": [
+          2048,
+          2048
+        ],
         "issues": []
       },
       "files": {
         "albedo": {
           "file": "brick_albedo.webp",
           "size": [
-            1024,
-            1024
+            2048,
+            2048
           ],
           "encoding": "vp8-srgb",
           "channels": 3,
-          "bytes": 84232,
-          "sha256": "62d00a2324b2c75ea56b9bbf804b27ddef27e35a5b7d249ae5540688c1667a85"
+          "bytes": 585612,
+          "sha256": "4c312de8f49050f13e23ce3b3908ece9f47b52ebdb9a301879a6a6d0bd361a2d"
         },
         "normal": {
           "file": "brick_normal.webp",
           "size": [
-            512,
-            512
+            1024,
+            1024
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 421804,
-          "sha256": "1a856292bfb7e9157a059b20110a289771b332318bb8496db2f0d53af2035067"
+          "bytes": 1025016,
+          "sha256": "34dd37db3b161467adaa592aabf982dfb98c5755c1fd7678d7b0039508ca038b"
         },
         "orm": {
           "file": "brick_orm.webp",
           "size": [
-            512,
-            512
+            1024,
+            1024
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 165580,
-          "sha256": "bf562680742f059a6b7f3191d5a5b30ae6ef0b235817dcf5f4a8820e0b5581fd"
+          "bytes": 320852,
+          "sha256": "12af04a3b360d51fef062b855fe5b0b94795be55c6d3784f90b2264690e37d7f"
         }
       }
     },
     "metal": {
       "sourceMaster": "sources/metal_nb_master.webp",
       "audit": {
-        "rawBoundarySeamRmseU8": 1.676,
-        "postBoundarySeamRmseU8": 0.095,
-        "medianSrgbLuminance": 66.23,
-        "p5SrgbLuminance": 63.3,
-        "p95SrgbLuminance": 68.23,
-        "normalMeanZ": 252.21,
+        "rawBoundarySeamRmseU8": 6.814,
+        "postBoundarySeamRmseU8": 0.165,
+        "medianSrgbLuminance": 66.29,
+        "p5SrgbLuminance": 52.0,
+        "p95SrgbLuminance": 82.93,
+        "laplacianSharpnessStd": 50.32,
+        "normalMeanZ": 251.69,
         "badUnitNormalRatio": 0.0,
-        "meanAoU8": 239.82,
-        "meanRoughnessU8": 77.28,
+        "meanAoU8": 240.44,
+        "meanRoughnessU8": 77.19,
         "meanMetallicU8": 216.53,
-        "seamVsAdjRatioX": 0.043,
-        "seamVsAdjRatioY": 0.021,
+        "seamVsAdjRatioX": 0.024,
+        "seamVsAdjRatioY": 0.004,
         "watermarkCornerHealed": true,
-        "watermarkBeforeBrMaxU8": 52.37,
-        "watermarkAfterBrMaxU8": 53.58,
-        "interiorP99U8": 52.37,
+        "watermarkBeforeBrMaxU8": 216.86,
+        "watermarkAfterBrMaxU8": 198.0,
+        "interiorP99U8": 140.86,
+        "sourceMasterResolution": [
+          2048,
+          2048
+        ],
         "issues": []
       },
       "files": {
         "albedo": {
           "file": "metal_albedo.webp",
           "size": [
-            512,
-            512
+            1024,
+            1024
           ],
           "encoding": "vp8-srgb",
           "channels": 3,
-          "bytes": 5676,
-          "sha256": "ea06be67d1d54b8f0fc3e2c7143b897257faee2c162d44b072053a4d11b0bb59"
+          "bytes": 36732,
+          "sha256": "9f5832c19e8f752d429b7a8c5b875ab6ba05e43662b65ce7717917f9f3bc844f"
         },
         "normal": {
           "file": "metal_normal.webp",
           "size": [
-            512,
-            512
+            1024,
+            1024
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 395872,
-          "sha256": "7f7fdd3d18644e2da6ad91d57d27c766ada0555acef72380bccda7c010d2334e"
+          "bytes": 825418,
+          "sha256": "fe2c237fb143d8db9e27bfd9addd357933ee91297f695b0f941aff9c78dab703"
         },
         "orm": {
           "file": "metal_orm.webp",
           "size": [
-            512,
-            512
+            1024,
+            1024
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 165434,
-          "sha256": "73fd68fee1dee41f20977c45891437a2c9cfb2023726cac6b904299dcdfd4ef0"
+          "bytes": 308120,
+          "sha256": "4d5c7d44c93c5402729e869c366f72d5f208e66cc138f9dce4d15a5d694a624f"
+        }
+      }
+    },
+    "wood": {
+      "sourceMaster": "sources/wood_nb_master.webp",
+      "audit": {
+        "rawBoundarySeamRmseU8": 12.561,
+        "postBoundarySeamRmseU8": 0.0,
+        "medianSrgbLuminance": 108.97,
+        "p5SrgbLuminance": 70.97,
+        "p95SrgbLuminance": 133.62,
+        "laplacianSharpnessStd": 120.23,
+        "normalMeanZ": 245.53,
+        "badUnitNormalRatio": 0.0,
+        "meanAoU8": 232.37,
+        "meanRoughnessU8": 199.67,
+        "meanMetallicU8": 0.0,
+        "seamVsAdjRatioX": 0.0,
+        "seamVsAdjRatioY": 0.0,
+        "watermarkCornerHealed": true,
+        "watermarkBeforeBrMaxU8": 227.61,
+        "watermarkAfterBrMaxU8": 208.82,
+        "interiorP99U8": 181.83,
+        "sourceMasterResolution": [
+          2048,
+          2048
+        ],
+        "issues": []
+      },
+      "files": {
+        "albedo": {
+          "file": "wood_albedo.webp",
+          "size": [
+            1024,
+            1024
+          ],
+          "encoding": "vp8-srgb",
+          "channels": 3,
+          "bytes": 212916,
+          "sha256": "c2accd7ca7bdb19fe942a5edb514fac19f28894774c4f0048f86540d91a221b8"
+        },
+        "normal": {
+          "file": "wood_normal.webp",
+          "size": [
+            1024,
+            1024
+          ],
+          "encoding": "vp8l-lossless",
+          "channels": 3,
+          "bytes": 1123208,
+          "sha256": "96386c605bfd27b470e07b717f7e67e0ff69a9e5edab58a4540e22a096c6ee95"
+        },
+        "orm": {
+          "file": "wood_orm.webp",
+          "size": [
+            1024,
+            1024
+          ],
+          "encoding": "vp8l-lossless",
+          "channels": 3,
+          "bytes": 341430,
+          "sha256": "1a89c2d3a4d90e3b82b8f5bc945d151651fa84c344a880dcf356708210cf1ec2"
         }
       }
     }
@@ -246,12 +328,12 @@
         1024
       ],
       "aspectRatio": 2.0,
-      "bytes": 4762197,
-      "sha256": "e569a84dd2f98b1a07ea5b9897dc29037ec386abf2e6b7c4734ea32c29fd0e4f",
-      "peakLinearRadiance": 8.2569,
+      "bytes": 711024,
+      "sha256": "d31bca6ec13d31d262cc7a9a43e102d862ad93c9353cd78771df7afb25ead553",
+      "peakLinearRadiance": 8.6779,
       "zenithUniqueColors": 1,
       "nadirUniqueColors": 1,
-      "zenithAzimuthStd": 2e-06,
+      "zenithAzimuthStd": 1e-06,
       "nadirAzimuthStd": 1e-06
     },
     "ldrPreview": {
@@ -262,46 +344,50 @@
       ],
       "encoding": "vp8-srgb",
       "channels": 3,
-      "bytes": 55840,
-      "sha256": "36b44cb7f2a3d896eac9c4f1cedcce5fa698a03851716ec25f0c99b6dddd11a6"
+      "bytes": 41360,
+      "sha256": "282cd34aee36ce1f64d59c8451239e20b5c69f47c5c67d58c74f012777a7fc68"
     },
     "audit": {
-      "rawBoundarySeamRmseU8": 51.0373,
+      "rawBoundarySeamRmseU8": 79.5077,
       "postBoundarySeamRmseU8": 0.0,
-      "boostedHighlightTexels": 63925,
-      "lowerHemisphereP10LinearY": 0.0448,
+      "boostedHighlightTexels": 14875,
+      "lowerHemisphereP10LinearY": 0.0444,
       "sunDirectionWorld": [
         0.5633,
         0.6572,
         0.5007
       ],
-      "watermarkBeforeBrMaxU8": 175.16,
-      "watermarkAfterBrMaxU8": 196.95,
-      "interiorP99U8": 223.03
+      "watermarkBeforeBrMaxU8": 203.69,
+      "watermarkAfterBrMaxU8": 242.06,
+      "interiorP99U8": 241.34,
+      "sourceMasterResolution": [
+        2048,
+        1024
+      ]
     }
   },
   "legacyAiCourtyardSync": {
     "ground": {
       "file": "ground.webp",
       "size": [
-        1024,
-        1024
+        2048,
+        2048
       ],
       "encoding": "vp8-srgb",
       "channels": 3,
-      "bytes": 89606,
-      "sha256": "9e7904dd271c8f9881c1104ee35c0f844949cc21803291f7347101d9085def62"
+      "bytes": 357322,
+      "sha256": "30cb0c93c78fb6908504778fd2883818dad3ca1604714f3f00fc1060f209d089"
     },
     "wall": {
       "file": "wall.webp",
       "size": [
-        1024,
-        1024
+        2048,
+        2048
       ],
       "encoding": "vp8-srgb",
       "channels": 3,
-      "bytes": 129600,
-      "sha256": "a89a107713d68894ad07e5bbb0ac9eebe9e33e6a5e03c2ebd2b48fb50b025ba2"
+      "bytes": 492532,
+      "sha256": "616e5e9ffbed624e2297b1198b3e4a04a105418be39380f79ecb810f9a911988"
     }
   }
 }

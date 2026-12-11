@@ -60,11 +60,26 @@ class QuantizedGlbBuilder:
         return idx
 
     def add_image_webp(self, arr: np.ndarray, name: str, lossless: bool = False, quality: int = 88) -> int:
-        # 1-LSB / 2-LSB entropy-friendly quantization dramatically improves PNG DEFLATE ratio while keeping badUnit=0.0000
-        q_arr = ((arr & 0xFE) | (arr >> 7)) if lossless else ((arr & 0xFC) | (arr >> 6))
+        # Compact 512px data maps (Normal/ORM) with unit-normal renormalization + 2-LSB DEFLATE-friendly quantization
+        work = arr
+        is_norm = "normal" in name.lower()
+        is_orm = "orm" in name.lower()
+        max_dim = 512 if (is_norm or is_orm) else 1024
+        if work.shape[0] > max_dim or work.shape[1] > max_dim:
+            mode0 = "RGB" if work.ndim == 3 and work.shape[2] == 3 else "RGBA"
+            work = np.asarray(Image.fromarray(work, mode=mode0).resize((max_dim, max_dim), Image.Resampling.BILINEAR), dtype=np.uint8)
+        if is_norm and work.ndim == 3 and work.shape[2] >= 3:
+            nf = (work[..., :3].astype(np.float32) / 255.0) * 2.0 - 1.0
+            nf[..., 2] = np.maximum(nf[..., 2], 0.15)
+            nf /= np.maximum(np.linalg.norm(nf, axis=-1, keepdims=True), 1e-6)
+            u8 = np.clip(np.round((nf * 0.5 + 0.5) * 255.0), 0, 255).astype(np.uint8)
+            q_arr = (u8 & 0xFC) | (u8 >> 6)
+        elif is_orm:
+            q_arr = (work & 0xF8) | (work >> 5)
+        else:
+            q_arr = (work & 0xFC) | (work >> 6)
         mode = "RGB" if q_arr.ndim == 3 and q_arr.shape[2] == 3 else "RGBA"
         im = Image.fromarray(q_arr, mode=mode)
-        # Compact PNG (quantized 256-color palette for small uniform maps only when safe; full truecolor PNG for normals/ORM/albedo)
         pbuf = io.BytesIO()
         im.save(pbuf, format="PNG", optimize=True, compress_level=9)
         raw = pbuf.getvalue()

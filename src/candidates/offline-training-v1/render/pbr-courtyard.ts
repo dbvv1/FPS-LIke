@@ -16,7 +16,11 @@ const metalAlbedoURL = new URL('../../../../assets/environment/pbr-courtyard-v2/
 const metalNormalURL = new URL('../../../../assets/environment/pbr-courtyard-v2/metal_normal.webp', import.meta.url).href;
 const metalOrmURL = new URL('../../../../assets/environment/pbr-courtyard-v2/metal_orm.webp', import.meta.url).href;
 
-export type PbrDressingRole = 'brick' | 'concrete' | 'cover-concrete' | 'metal' | 'sheet' | 'trim' | 'shutter';
+const woodAlbedoURL = new URL('../../../../assets/environment/pbr-courtyard-v2/wood_albedo.webp', import.meta.url).href;
+const woodNormalURL = new URL('../../../../assets/environment/pbr-courtyard-v2/wood_normal.webp', import.meta.url).href;
+const woodOrmURL = new URL('../../../../assets/environment/pbr-courtyard-v2/wood_orm.webp', import.meta.url).href;
+
+export type PbrDressingRole = 'brick' | 'concrete' | 'cover-concrete' | 'metal' | 'sheet' | 'trim' | 'shutter' | 'wood' | 'hazard';
 
 export type CourtyardPbrTargets = {
   floor: THREE.MeshStandardMaterial;
@@ -36,6 +40,12 @@ export class CourtyardPbrPack {
   private disposed = false;
   private textures: THREE.Texture[] = [];
   private wallDetail: PbrWallDetailMaps | null = null;
+  private loadedMaps: {
+    concreteAlbedo: THREE.Texture; concreteNormal: THREE.Texture; concreteOrm: THREE.Texture;
+    brickAlbedo: THREE.Texture; brickNormal: THREE.Texture; brickOrm: THREE.Texture;
+    metalAlbedo: THREE.Texture; metalNormal: THREE.Texture; metalOrm: THREE.Texture;
+    woodAlbedo: THREE.Texture; woodNormal: THREE.Texture; woodOrm: THREE.Texture;
+  } | null = null;
   private state: 'idle' | 'loading' | 'ready' | 'fallback' | 'disposed' = 'idle';
 
   get info() {
@@ -75,6 +85,7 @@ export class CourtyardPbrPack {
         groundNormal, groundOrm,
         brickAlbedo, brickNormal, brickOrm,
         metalAlbedo, metalNormal, metalOrm,
+        woodAlbedo, woodNormal, woodOrm,
       ] = await Promise.all([
         loadTex(concreteAlbedoURL, true),
         loadTex(concreteNormalURL, false),
@@ -87,6 +98,9 @@ export class CourtyardPbrPack {
         loadTex(metalAlbedoURL, true),
         loadTex(metalNormalURL, false),
         loadTex(metalOrmURL, false),
+        loadTex(woodAlbedoURL, true),
+        loadTex(woodNormalURL, false),
+        loadTex(woodOrmURL, false),
       ]);
 
       if (this.disposed) return;
@@ -95,6 +109,7 @@ export class CourtyardPbrPack {
       groundOrm.channel = 0;
       brickOrm.channel = 0;
       metalOrm.channel = 0;
+      woodOrm.channel = 0;
 
       // 1. Tactical precast limestone-concrete paver floor normal + balanced ORM AO + sunlit Mediterranean warmth
       const floor = targets.floor;
@@ -107,10 +122,10 @@ export class CourtyardPbrPack {
       floor.normalMap = groundNormal;
       floor.normalScale.set(2.75, 2.75);
       floor.aoMap = groundOrm;
-      floor.aoMapIntensity = 0.48;
+      floor.aoMapIntensity = 0.56;
       floor.roughnessMap = groundOrm;
-      floor.roughness = 0.90;
-      floor.envMapIntensity = 0.82;
+      floor.roughness = 0.92;
+      floor.envMapIntensity = 0.20;
       floor.needsUpdate = true;
 
       // 2. All 10 courtyard walls & cover blocks (4m physical world-space cotangent normal + ORM)
@@ -126,12 +141,14 @@ export class CourtyardPbrPack {
         attachPbrWallDetail(wall.mesh.material, this.wallDetail);
       }
 
-      // 3. Architectural dressing materials & ArtStandards GLBs in scene
-      this.syncSceneMaterials(targets.scene, {
+      // 3. Architectural dressing materials & ArtStandards / Blender ArchKit GLBs in scene
+      this.loadedMaps = {
         concreteAlbedo, concreteNormal, concreteOrm,
         brickAlbedo, brickNormal, brickOrm,
         metalAlbedo, metalNormal, metalOrm,
-      });
+        woodAlbedo, woodNormal, woodOrm,
+      };
+      this.syncSceneMaterials(targets.scene, this.loadedMaps);
 
       // 4. First-person tactical rifle & sidearm CNC brushed gunmetal normal + ORM micro-roughness + HDR IBL boost
       for (const group of targets.weapons) {
@@ -162,9 +179,13 @@ export class CourtyardPbrPack {
     }
   }
 
-  /** Idempotently binds concrete PBR detail to late-loaded ArtStandards GLBs ('center-dogleg', 'site-cover'). */
+  /** Idempotently binds 2K/1K PBR maps to late-loaded ArtStandards and Blender CourtyardArchKit GLBs. */
   syncArtStandards(scene: THREE.Scene): void {
     if (!this.wallDetail || this.disposed) return;
+    if (this.loadedMaps) {
+      this.syncSceneMaterials(scene, this.loadedMaps);
+      return;
+    }
     scene.traverse(obj => {
       if (!(obj instanceof THREE.Mesh)) return;
       const mat = obj.material;
@@ -185,6 +206,7 @@ export class CourtyardPbrPack {
       concreteAlbedo: THREE.Texture; concreteNormal: THREE.Texture; concreteOrm: THREE.Texture;
       brickAlbedo: THREE.Texture; brickNormal: THREE.Texture; brickOrm: THREE.Texture;
       metalAlbedo: THREE.Texture; metalNormal: THREE.Texture; metalOrm: THREE.Texture;
+      woodAlbedo: THREE.Texture; woodNormal: THREE.Texture; woodOrm: THREE.Texture;
     },
   ): void {
     scene.traverse(obj => {
@@ -197,6 +219,9 @@ export class CourtyardPbrPack {
       }
       const role = mat.userData.pbrRole as PbrDressingRole | undefined;
       if (!role) return;
+      if (obj.geometry.getAttribute('uv') && !obj.geometry.getAttribute('uv1')) {
+        obj.geometry.setAttribute('uv1', obj.geometry.getAttribute('uv'));
+      }
       if (role === 'brick') {
         mat.map = maps.brickAlbedo;
         mat.color.setHex(0xffffff);
@@ -215,16 +240,44 @@ export class CourtyardPbrPack {
         mat.roughness = 1.0;
         mat.aoMap = maps.concreteOrm;
         mat.aoMapIntensity = 0.62;
-      } else if (role === 'metal' || role === 'trim' || role === 'shutter' || role === 'sheet') {
+      } else if (role === 'wood') {
+        mat.map = maps.woodAlbedo;
+        mat.color.setHex(0xd6c4ac);
+        mat.normalMap = maps.woodNormal;
+        mat.normalScale.set(0.88, 0.88);
+        mat.roughnessMap = maps.woodOrm;
+        mat.roughness = 1.0;
+        mat.aoMap = maps.woodOrm;
+        mat.aoMapIntensity = 0.64;
+      } else if (role === 'hazard') {
+        mat.normalMap = maps.metalNormal;
+        mat.normalScale.set(0.58, 0.58);
+        mat.roughnessMap = maps.metalOrm;
+        mat.roughness = 0.78;
+        mat.metalness = 0.34;
+        mat.aoMap = maps.metalOrm;
+        mat.aoMapIntensity = 0.48;
+      } else if (role === 'sheet') {
+        // Light cream-grey painted steel HVAC outdoor condenser housings so they read crisply against walls
+        mat.map = null;
+        mat.color.setHex(0xdedcd2);
+        mat.normalMap = maps.metalNormal;
+        mat.normalScale.set(0.38, 0.38);
+        mat.roughnessMap = maps.metalOrm;
+        mat.roughness = 0.52;
+        mat.metalness = 0.20;
+        mat.aoMap = maps.metalOrm;
+        mat.aoMapIntensity = 0.55;
+      } else if (role === 'metal' || role === 'trim' || role === 'shutter') {
         mat.map = maps.metalAlbedo;
-        mat.color.setHex(role === 'sheet' ? 0xd5dad8 : role === 'trim' ? 0xbec5c4 : role === 'shutter' ? 0x9aa3a6 : 0xaeb6b8);
+        mat.color.setHex(role === 'metal' ? 0xf2f8fa : role === 'shutter' ? 0x8ea092 : 0x9aa4a6);
         mat.normalMap = maps.metalNormal;
         mat.normalScale.set(0.54, 0.54);
         mat.roughnessMap = maps.metalOrm;
-        mat.roughness = role === 'sheet' ? 0.92 : 0.88;
-        mat.metalness = role === 'sheet' ? 0.25 : 0.68;
+        mat.roughness = role === 'metal' ? 0.46 : 0.72;
+        mat.metalness = role === 'shutter' ? 0.35 : 0.78;
         mat.aoMap = maps.metalOrm;
-        mat.aoMapIntensity = 0.50;
+        mat.aoMapIntensity = 0.52;
       }
       mat.userData.standardDepthSafe = true;
       mat.needsUpdate = true;
@@ -235,6 +288,7 @@ export class CourtyardPbrPack {
     if (this.disposed) return;
     this.disposed = true;
     this.wallDetail = null;
+    this.loadedMaps = null;
     for (const t of this.textures) t.dispose();
     this.textures = [];
     this.state = 'disposed';
