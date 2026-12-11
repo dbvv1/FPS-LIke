@@ -100,6 +100,7 @@ test('sculpted tactical_operator.glb and fp_rx24_rig.glb satisfy 3A triangle, uv
     return JSON.parse(buf.toString('utf8', 20, 20 + jsonLen)) as {
       nodes: Array<{ name?: string; extras?: Record<string, unknown> }>;
       meshes: Array<{ name?: string; primitives: Array<{ attributes: Record<string, number>; indices: number }> }>;
+      materials: Array<{ name?: string }>;
       accessors: Array<{ count: number }>;
       asset: { extras?: Record<string, unknown> };
     };
@@ -108,6 +109,10 @@ test('sculpted tactical_operator.glb and fp_rx24_rig.glb satisfy 3A triangle, uv
   const opJson = await readGlbJson(operatorGlbURL);
   const opNodeNames = new Set(opJson.nodes.map(n => n.name).filter(Boolean));
   assert.ok(opNodeNames.has('OperatorFriendly') && opNodeNames.has('OperatorEnemy'), 'operator GLB must expose Friendly and Enemy sculpted roots');
+  const opMatNames = new Set(opJson.materials.map(m => m.name).filter(Boolean));
+  for (const reqMat of ['OperatorMatteBDU', 'OperatorCarrierAndHelmet', 'OperatorVisorAndWeapon']) {
+    assert.ok(opMatNames.has(reqMat), `operator GLB missing calibrated material ${reqMat}`);
+  }
   for (const m of opJson.meshes) {
     for (const pr of m.primitives) {
       assert.ok('TEXCOORD_0' in pr.attributes && 'TEXCOORD_1' in pr.attributes, 'operator GLB primitives must bind TEXCOORD_0 and uv1 (TEXCOORD_1)');

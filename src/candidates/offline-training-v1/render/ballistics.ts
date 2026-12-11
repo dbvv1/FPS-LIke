@@ -474,13 +474,13 @@ function createMuzzleBurstMaterial(axialJet: boolean): THREE.ShaderMaterial {
         float along = clamp(vUv.x, 0.0, 1.0);
         float across = (vUv.y - 0.5) * 2.0;
         float teardrop = pow(sin(along * 3.14159265), 0.75) * (1.0 - smoothstep(0.58, 0.98, along));
-        float widthEnv = max(0.015, 0.42 * teardrop);
+        float widthEnv = max(0.025, 0.52 * teardrop);
         float d = abs(across) / widthEnv;
         float jetCore = exp(-d * d * 4.6) * teardrop;
         float hot = exp(-along * 5.8) * exp(-d * d * 7.5) * smoothstep(0.0, 0.08, along);
         float intensity = (jetCore + hot) * uFlash;
         if (intensity < 0.012) discard;
-        vec3 col = vec3(5.0, 4.1, 2.6) * hot + vec3(3.3, 1.32, 0.20) * jetCore;
+        vec3 col = vec3(6.4, 5.2, 3.4) * hot + vec3(4.5, 1.85, 0.28) * jetCore;
         gl_FragColor = vec4(col * uFlash, clamp(intensity, 0.0, 1.0));
       }
     `
@@ -499,26 +499,27 @@ function createMuzzleBurstMaterial(axialJet: boolean): THREE.ShaderMaterial {
         if (r > 0.98) discard;
         float ang = atan(p.y, p.x) + uSeed;
 
-        // 6 razor-sharp supersonic muzzle-brake star spikes + 6 secondary needle spikes + detached hot embers
-        float spikeMain = pow(abs(cos(ang * 3.0)), 22.0) * exp(-r * 2.15) * smoothstep(0.02, 0.16, r);
-        float spikeDiag = pow(abs(sin(ang * 3.0 + 0.52)), 28.0) * exp(-r * 2.95) * 0.78;
-        float fineProngs = pow(abs(cos(ang * 7.0 - 0.3)), 34.0) * exp(-r * 3.4) * 0.52;
-        float core = exp(-r * 13.5);
-        float corona = exp(-r * 5.6) * 0.32;
+        // Bold volumetric 6-fin supersonic muzzle-brake starburst with plasma turbulence + wide Mach disk + detached hot embers
+        float lobe6 = pow(abs(cos(ang * 3.0)), 5.0)
+                    * (0.78 + 0.34 * sin(r * 18.0 - ang * 6.0 + uSeed * 3.0))
+                    * exp(-r * 1.95) * smoothstep(0.02, 0.14, r);
+        float diag6 = pow(abs(sin(ang * 3.0 + 0.52)), 7.5) * exp(-r * 2.65) * 0.82;
+        float core = exp(-r * 7.2);
+        float corona = exp(-r * 3.6) * 0.48;
 
         float sector = floor((ang + 3.14159) / 0.15708);
         float spRand = hash12(vec2(sector, floor(uSeed * 10.0)));
-        float sparkPos = 0.32 + spRand * 0.54;
-        float spark = step(0.58, spRand) * exp(-abs(r - sparkPos) * 42.0) * pow(abs(cos(ang * 20.0)), 26.0) * 1.65;
+        float sparkPos = 0.34 + spRand * 0.52;
+        float spark = step(0.54, spRand) * exp(-abs(r - sparkPos) * 28.0) * pow(abs(cos(ang * 14.0)), 14.0) * 1.45;
 
-        float edgeFade = 1.0 - smoothstep(0.68, 0.98, r);
-        float mask = (core * 1.55 + spikeMain * 1.75 + spikeDiag * 1.15 + fineProngs + corona + spark) * edgeFade * uFlash;
+        float edgeFade = 1.0 - smoothstep(0.72, 0.98, r);
+        float mask = (core * 1.85 + lobe6 * 1.65 + diag6 * 1.15 + corona + spark) * edgeFade * uFlash;
         if (mask < 0.010) discard;
 
-        vec3 col = vec3(5.8, 4.8, 3.2) * core
-                 + vec3(3.9, 1.55, 0.24) * (spikeMain + spikeDiag + fineProngs)
-                 + vec3(2.2, 0.68, 0.10) * corona
-                 + vec3(4.8, 2.9, 1.05) * spark;
+        vec3 col = vec3(7.2, 6.0, 4.2) * core
+                 + vec3(5.2, 2.25, 0.38) * (lobe6 * 1.65 + diag6 * 1.15)
+                 + vec3(2.8, 0.92, 0.14) * corona
+                 + vec3(5.5, 3.4, 1.2) * spark;
         gl_FragColor = vec4(col * uFlash, clamp(mask, 0.0, 1.0));
       }
     `,
@@ -559,17 +560,17 @@ export class BallisticVfx {
     this.muzzleRadialMat = createMuzzleBurstMaterial(false);
     this.muzzleJetMat = createMuzzleBurstMaterial(true);
 
-    const radialGeo = new THREE.PlaneGeometry(0.42, 0.42);
+    const radialGeo = new THREE.PlaneGeometry(0.64, 0.64);
     const radialDisc = new THREE.Mesh(radialGeo, this.muzzleRadialMat);
-    radialDisc.position.set(-0.012, 0.008, -0.025);
+    radialDisc.position.set(-0.012, 0.008, -0.028);
     radialDisc.rotation.y = 0.22;
     radialDisc.renderOrder = 12;
     radialDisc.userData.noShadow = true;
 
-    const jetGeo = new THREE.PlaneGeometry(0.22, 0.13);
+    const jetGeo = new THREE.PlaneGeometry(0.38, 0.22);
     // Shift plane so U=0 starts at flash hider exit (z=0) and U=1 shoots forward along -Z
     jetGeo.rotateY(Math.PI * 0.5);
-    jetGeo.translate(0, 0, -0.11);
+    jetGeo.translate(0, 0, -0.18);
     const jetA = new THREE.Mesh(jetGeo, this.muzzleJetMat);
     const jetB = new THREE.Mesh(jetGeo, this.muzzleJetMat);
     jetA.rotation.z = Math.PI * 0.22;
@@ -579,8 +580,16 @@ export class BallisticVfx {
     jetA.userData.noShadow = true;
     jetB.userData.noShadow = true;
 
-    this.muzzleStar.add(radialDisc, jetA, jetB);
+    const radialInnerGeo = new THREE.PlaneGeometry(0.46, 0.46);
+    const radialInner = new THREE.Mesh(radialInnerGeo, this.muzzleRadialMat);
+    radialInner.rotation.z = Math.PI / 6;
+    radialInner.position.set(-0.012, 0.008, -0.045);
+    radialInner.renderOrder = 12;
+    radialInner.userData.noShadow = true;
+
+    this.muzzleStar.add(radialDisc, radialInner, jetA, jetB);
     trackGeometry(radialGeo);
+    trackGeometry(radialInnerGeo);
     trackGeometry(jetGeo);
     trackMaterial(this.muzzleRadialMat);
     trackMaterial(this.muzzleJetMat);

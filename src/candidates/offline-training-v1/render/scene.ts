@@ -81,7 +81,7 @@ export class View {
       toneMapped: false,
     }),
   );
-  private muzzleLight = new THREE.SpotLight(0xffa038, 0, 22.0, Math.PI * 0.485, 0.68, 1.12);
+  private muzzleLight = new THREE.SpotLight(0xffd088, 0, 10.0, Math.PI * 0.44, 0.72, 1.85);
   private bomb = new THREE.Group();
   private geometries = new Set<THREE.BufferGeometry>();
   private materials = new Set<THREE.Material>();
@@ -670,7 +670,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
     this.flash.visible = false;
     this.muzzleLight.position.set(muzzle[0] + 0.06, muzzle[1] + 0.10, muzzle[2] - 0.08);
     this.muzzleLight.target.position.set(muzzle[0] - 0.04, muzzle[1] - 0.16, muzzle[2] - 4.5);
-    this.muzzleLight.intensity = flashActive ? pose.flash * 92.0 : 0;
+    this.muzzleLight.intensity = flashActive ? pose.flash * 16.0 : 0;
     scratchColor.setHex(flashActive ? 0xff9233 : 0x000000);
     const bounceInt = flashActive ? pose.flash * 0.48 : 0;
     for (let m = 0; m < this.weaponFlashMats.length; m++) {
@@ -682,8 +682,8 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
       const glbMats = this.tacticalAssets.flashMaterials;
       for (let m = 0; m < glbMats.length; m++) {
         const gMat = glbMats[m]!;
-        gMat.emissive.copy(scratchColor);
-        gMat.emissiveIntensity = bounceInt * 0.65;
+        gMat.emissive.setHex(0x000000);
+        gMat.emissiveIntensity = 0;
       }
     }
     this.ballistics.updateMuzzle(muzzle, pose.flash, state.shots.length);

@@ -117,7 +117,9 @@ export function bindSurface(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshSta
       '  float invDet = inversesqrt(det);',
       '  vec3 mapMacro = texture2D(aiPlasterNormal, pbrUv).xyz * 2.0 - 1.0;',
       '  vec3 mapMicro = texture2D(aiPlasterNormal, pbrUv * 3.5 + vec2(0.17, 0.31)).xyz * 2.0 - 1.0;',
-      '  vec3 mapN = normalize(vec3(mapMacro.xy + mapMicro.xy * 0.55, mapMacro.z));',
+      '  vec3 mapPore = texture2D(aiPlasterNormal, pbrUv * 9.2 + vec2(0.41, 0.19)).xyz * 2.0 - 1.0;',
+      '  float poreFade = 1.0 - smoothstep(1.5, 6.5, length(viewPos));',
+      '  vec3 mapN = normalize(vec3(mapMacro.xy + mapMicro.xy * 0.55 + mapPore.xy * 0.62 * poreFade, mapMacro.z));',
       '  mapN.xy *= scale;',
       '  return normalize(T * (mapN.x * invDet) + B * (mapN.y * invDet) + N * mapN.z);',
       '}',
@@ -135,7 +137,9 @@ vec2 aiMacroRot = vec2(aiTriUv.x * 0.23 - aiTriUv.y * 0.14, aiTriUv.x * 0.14 + a
 vec3 concreteMacro=texture2D(aiPlaster,aiTriUv).rgb;
 vec3 concreteAntiTile=texture2D(aiPlaster,aiMacroRot).rgb;
 vec3 concreteMicro=texture2D(aiPlaster,aiTriUv*3.8+vec2(0.17,0.31)).rgb;
-vec3 concreteTex=clamp(mix(concreteMacro,concreteAntiTile,0.34)*(0.74+concreteMicro*0.52),0.0,1.0);
+vec3 concretePore=texture2D(aiPlaster,aiTriUv*9.2+vec2(0.41,0.19)).rgb;
+float concretePoreFade=1.0-smoothstep(1.5,6.5,length(vViewPosition));
+vec3 concreteTex=clamp(mix(concreteMacro,concreteAntiTile,0.34)*(0.74+concreteMicro*0.52)*(1.0+(concretePore-0.5)*0.30*concretePoreFade),0.0,1.0);
 if (aiPbrScale > 0.001) {
   // Multi-scale anti-tiled board-formed architectural concrete (zero 124x124 stickers, zero soft tile repetition)
   if (vAiSurfaceMask > 0.5) {
@@ -174,7 +178,9 @@ if (aiPbrScale > 0.001) {
   vec2 aiMacroRot = vec2(aiTriUv.x * 0.23 - aiTriUv.y * 0.14, aiTriUv.x * 0.14 + aiTriUv.y * 0.23) + vec2(0.29, 0.53);
   vec3 aiBase = mix(texture2D(aiPlaster, aiTriUv).rgb, texture2D(aiPlaster, aiMacroRot).rgb, 0.32);
   vec3 aiMicro = texture2D(aiPlaster, aiTriUv * 3.8 + vec2(0.17, 0.31)).rgb;
-  vec3 aiConcrete = clamp(aiBase * (0.74 + aiMicro * 0.52), 0.0, 1.0);
+  vec3 aiPore = texture2D(aiPlaster, aiTriUv * 9.2 + vec2(0.41, 0.19)).rgb;
+  float aiPoreFade = 1.0 - smoothstep(1.5, 6.5, length(vViewPosition));
+  vec3 aiConcrete = clamp(aiBase * (0.74 + aiMicro * 0.52) * (1.0 + (aiPore - 0.5) * 0.30 * aiPoreFade), 0.0, 1.0);
   float vLuma = dot(vColor.rgb, vec3(0.2126, 0.7152, 0.0722));
   // Replace flat legacy blue/teal/orange painted bands on authored cover GLBs with crisp concrete & dark steel vent trim
   vec3 darkTrim = aiConcrete * vec3(0.26, 0.29, 0.32);

@@ -11,6 +11,18 @@ const fpRx24GlbURL = new URL(
   import.meta.url,
 ).href;
 
+function operatorEnvIntensity(m: THREE.MeshStandardMaterial): number {
+  switch (m.name) {
+    case 'OperatorMatteBDU':
+      return 0.32;
+    case 'OperatorCarrierAndHelmet':
+      return 0.68;
+    case 'OperatorVisorAndWeapon':
+      return 1.95;
+    default:
+      return m.metalness > 0.5 ? 1.85 : 0.45;
+  }
+}
 /**
  * Coated cyan anti-reflective optical glass + crisp glowing SDF crimson 68-MOA EOTech EXPS3
  * ring-and-dot holographic reticle mounted inside the open HoloOptic sight window.
@@ -38,34 +50,51 @@ export function createHoloSightReticleMesh(
     fragmentShader: `
       uniform float uAspect;
       varying vec2 vUv;
+
+      float sdBox(vec2 q, vec2 b) {
+        vec2 d = abs(q) - b;
+        return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+      }
+
       void main() {
         vec2 p = (vUv - 0.5) * 2.0;
         vec2 pa = vec2(p.x * uAspect, p.y);
         float r = length(pa);
+        // Screen-space size of one pixel in reticle units (razor-sharp analytic anti-aliasing)
+        float px = max(max(fwidth(pa.x), fwidth(pa.y)), 1e-4);
 
-        // Edge bevel + subtle cyan anti-reflective optical lens coating (see-through center)
+        // Cyan-teal Fresnel coating hugging the outer bezel; crystal-clear center glass
         float edge = max(abs(p.x), abs(p.y));
         float frameMask = 1.0 - smoothstep(0.92, 1.0, edge);
-        float rimCoat = smoothstep(0.42, 0.94, edge);
-        vec3 glassCol = mix(vec3(0.06, 0.44, 0.58), vec3(0.18, 0.78, 0.94), rimCoat);
-        float glassAlpha = mix(0.15, 0.36, rimCoat) * frameMask;
+        float rimCoat = smoothstep(0.55, 0.96, edge);
+        vec3 glassCol = mix(vec3(0.10, 0.56, 0.70), vec3(0.20, 0.82, 0.96), rimCoat);
+        float glassAlpha = mix(0.03, 0.34, rimCoat * rimCoat) * frameMask;
 
-        // Crisp 68-MOA holographic crimson ring + 4 cardinal ticks + 1-MOA center dot
-        float dotCore = 1.0 - smoothstep(0.085, 0.145, r);
-        float ringDist = abs(r - 0.50);
-        float ringCore = 1.0 - smoothstep(0.052, 0.105, ringDist);
+        // 68-MOA ring (r = 0.58), 4 cardinal stadia ticks, and bold 1-MOA center aiming dot with wide clear gap
+        float wRing = max(0.032, px * 0.82);
+        float wTick = max(0.028, px * 0.82);
+        float wDot = max(0.105, px * 1.75);
+        float sdRing = abs(r - 0.58) - wRing;
+        float sdDot = r - wDot;
+        float sdTickH = sdBox(vec2(abs(pa.x) - 0.65, pa.y), vec2(0.15, wTick));
+        float sdTickV = sdBox(vec2(pa.x, abs(pa.y) - 0.65), vec2(wTick, 0.15));
+        float sd = min(min(sdRing, sdDot), min(sdTickH, sdTickV));
 
-        float tickH = (1.0 - smoothstep(0.042, 0.085, abs(pa.y))) *
-                      smoothstep(0.38, 0.43, abs(pa.x)) * (1.0 - smoothstep(0.68, 0.73, abs(pa.x)));
-        float tickV = (1.0 - smoothstep(0.042, 0.085, abs(pa.x))) *
-                      smoothstep(0.38, 0.43, abs(pa.y)) * (1.0 - smoothstep(0.68, 0.73, abs(pa.y)));
-        float reticle = clamp(max(dotCore, max(ringCore, max(tickH, tickV))), 0.0, 1.0) * frameMask;
-        float halo = (exp(-r * 7.5) * 0.34 + exp(-ringDist * 16.0) * 0.34) * frameMask;
+        float stroke = (1.0 - smoothstep(-px, px, sd)) * frameMask;
+        // Dark optical contrast halo within 2.5px of the strokes keeps the HDR crimson vivid over bright smoke
+        float halo = (1.0 - smoothstep(px, 2.5 * px, sd)) * frameMask;
 
-        vec3 crimson = vec3(7.2, 0.045, 0.095) * reticle + vec3(2.8, 0.02, 0.05) * halo;
-        float outAlpha = clamp(max(glassAlpha, reticle * 0.995 + halo * 0.64), 0.0, 0.998);
-        vec3 outCol = mix(glassCol, crimson, clamp(reticle + halo * 0.80, 0.0, 1.0));
-        gl_FragColor = vec4(outCol, outAlpha);
+        vec3 outCol = glassCol;
+        float outAlpha = glassAlpha;
+        float haloA = 0.42 * halo;
+        float a1 = haloA + outAlpha * (1.0 - haloA);
+        outCol = (outCol * outAlpha * (1.0 - haloA) + vec3(8.0, 14.0, 18.0) / 255.0 * haloA) / max(a1, 1e-4);
+        outAlpha = a1;
+        float strokeA = stroke * 0.995;
+        float a2 = strokeA + outAlpha * (1.0 - strokeA);
+        vec3 crimson = vec3(8.5, 0.08, 0.12);
+        outCol = (outCol * outAlpha * (1.0 - strokeA) + crimson * strokeA) / max(a2, 1e-4);
+        gl_FragColor = vec4(outCol, clamp(a2, 0.0, 0.998));
       }
     `,
   });
@@ -181,7 +210,7 @@ export class TacticalGlbAssets {
             for (const m of mats) {
               if (m instanceof THREE.MeshStandardMaterial) {
                 m.userData.standardDepthSafe = true;
-                m.envMapIntensity = m.metalness > 0.5 ? 2.15 : 1.35;
+                m.envMapIntensity = operatorEnvIntensity(m);
                 m.needsUpdate = true;
               }
             }
@@ -193,7 +222,7 @@ export class TacticalGlbAssets {
             for (const m of mats) {
               if (m instanceof THREE.MeshStandardMaterial) {
                 m.userData.standardDepthSafe = true;
-                m.envMapIntensity = m.metalness > 0.5 ? 2.15 : 1.35;
+                m.envMapIntensity = operatorEnvIntensity(m);
                 m.needsUpdate = true;
               }
             }
@@ -215,7 +244,7 @@ export class TacticalGlbAssets {
           for (const m of mats) {
             if (m instanceof THREE.MeshStandardMaterial) {
               const isMetalOrAnodized = m.name.startsWith('RX24_');
-              m.envMapIntensity = isMetalOrAnodized ? 2.25 : 1.25;
+              m.envMapIntensity = isMetalOrAnodized ? 2.4 : 0.5;
               if (isMetalOrAnodized) {
                 this.fpFlashMaterials.push(m);
               }
@@ -298,19 +327,19 @@ export class TacticalGlbAssets {
     if (!visible) return;
     // Counteract legacy procedural box-rifle lift/roll so sculpted receiver, EXPS3 & magwell frame cleanly during reload
     this.fpRigRoot.position.set(
-      pose.lower * 0.045,
-      -pose.lower * 0.095,
-      pose.lower * 0.085,
+      pose.lower * 0.065,
+      -pose.lower * 0.065,
+      pose.lower * 0.145,
     );
     this.fpRigRoot.rotation.set(
-      pose.lower * 0.04,
+      pose.lower * 0.05,
+      pose.lower * 0.12,
       pose.lower * 0.14,
-      pose.lower * 0.28,
     );
     if (this.fpMagNode) {
       this.fpMagNode.position.set(
         this.fpMagRest.x,
-        this.fpMagRest.y - pose.magazine * 0.15,
+        this.fpMagRest.y - pose.magazine * 0.095,
         this.fpMagRest.z,
       );
     }
@@ -324,7 +353,7 @@ export class TacticalGlbAssets {
     if (this.fpSupportNode) {
       this.fpSupportNode.position.set(
         this.fpSupportRest.x + pose.grasp * this.fpSupportGripOffset[0],
-        this.fpSupportRest.y + pose.grasp * this.fpSupportGripOffset[1] - pose.magazine * 0.15,
+        this.fpSupportRest.y + pose.grasp * this.fpSupportGripOffset[1] - pose.magazine * 0.095,
         this.fpSupportRest.z + pose.grasp * this.fpSupportGripOffset[2],
       );
     }
