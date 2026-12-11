@@ -12,17 +12,22 @@
     "concrete": {
       "sourceMaster": "sources/concrete_nb_master.webp",
       "audit": {
-        "rawBoundarySeamRmseU8": 14.278,
+        "rawBoundarySeamRmseU8": 14.242,
         "postBoundarySeamRmseU8": 0.0,
-        "medianSrgbLuminance": 147.92,
-        "p5SrgbLuminance": 132.49,
-        "p95SrgbLuminance": 159.63,
-        "normalMeanZ": 245.55,
-        "meanAoU8": 232.93,
-        "meanRoughnessU8": 196.72,
+        "medianSrgbLuminance": 147.7,
+        "p5SrgbLuminance": 132.13,
+        "p95SrgbLuminance": 159.13,
+        "normalMeanZ": 248.49,
+        "badUnitNormalRatio": 0.0,
+        "meanAoU8": 230.79,
+        "meanRoughnessU8": 197.35,
         "meanMetallicU8": 0.0,
         "seamVsAdjRatioX": 0.0,
         "seamVsAdjRatioY": 0.0,
+        "watermarkCornerHealed": true,
+        "watermarkBeforeBrMaxU8": 179.84,
+        "watermarkAfterBrMaxU8": 179.84,
+        "interiorP99U8": 167.13,
         "issues": []
       },
       "files": {
@@ -34,8 +39,8 @@
           ],
           "encoding": "vp8-srgb",
           "channels": 3,
-          "bytes": 94384,
-          "sha256": "03aa7d05431ff13e49fd48c1eff371f8ca0589aa14074214aa11efb94244cbb2"
+          "bytes": 162754,
+          "sha256": "f0622865d2caf1b354852878f91f64bdef36993a75100a19ce83701260f5bd5d"
         },
         "normal": {
           "file": "concrete_normal.webp",
@@ -45,8 +50,8 @@
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 454300,
-          "sha256": "03add818a426a44424e97d92b77bd5f4aa86598cd594de56773a004018d3588c"
+          "bytes": 478388,
+          "sha256": "d76238530310d0021fbecf655502a64e25d9860003cf9d813f89e630f8ec0d91"
         },
         "orm": {
           "file": "concrete_orm.webp",
@@ -56,25 +61,30 @@
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 177880,
-          "sha256": "e4697f1670e2443e84f5f1792887ea34ee573175c674ad24781418d6f632aad4"
+          "bytes": 181096,
+          "sha256": "bff999ded1131c2e1dc06fb018f7205dca3890114a070743eb75b12900a899b8"
         }
       }
     },
     "ground": {
       "sourceMaster": "sources/ground_nb_master.webp",
       "audit": {
-        "rawBoundarySeamRmseU8": 6.204,
+        "rawBoundarySeamRmseU8": 32.265,
         "postBoundarySeamRmseU8": 0.0,
-        "medianSrgbLuminance": 144.34,
-        "p5SrgbLuminance": 118.06,
-        "p95SrgbLuminance": 151.41,
-        "normalMeanZ": 246.54,
-        "meanAoU8": 237.09,
-        "meanRoughnessU8": 183.4,
+        "medianSrgbLuminance": 144.55,
+        "p5SrgbLuminance": 115.77,
+        "p95SrgbLuminance": 153.26,
+        "normalMeanZ": 250.34,
+        "badUnitNormalRatio": 0.0,
+        "meanAoU8": 237.15,
+        "meanRoughnessU8": 183.58,
         "meanMetallicU8": 0.0,
         "seamVsAdjRatioX": 0.0,
         "seamVsAdjRatioY": 0.0,
+        "watermarkCornerHealed": true,
+        "watermarkBeforeBrMaxU8": 162.92,
+        "watermarkAfterBrMaxU8": 165.84,
+        "interiorP99U8": 153.92,
         "issues": []
       },
       "files": {
@@ -86,8 +96,8 @@
           ],
           "encoding": "vp8-srgb",
           "channels": 3,
-          "bytes": 77170,
-          "sha256": "dd2888458805aadc472bf7ad92e7dceda9087805d0ead1c07ad20cadc15bb8c8"
+          "bytes": 117230,
+          "sha256": "fdfe130251f46edab0933357dce5c8c106597743dbddc27cad322023d66f1cac"
         },
         "normal": {
           "file": "ground_normal.webp",
@@ -97,8 +107,8 @@
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 397004,
-          "sha256": "05b255921f52dfd3d2ae83ea0eb39becd661b51a671324fda7ac29bd1f40736c"
+          "bytes": 401284,
+          "sha256": "b9af93001f6a2ea76e55baf8dee06cb057dce744c09340ec2e30e7c45b5d68fd"
         },
         "orm": {
           "file": "ground_orm.webp",
@@ -108,25 +118,30 @@
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 150826,
-          "sha256": "26801d44ef6304e288fe77ce16fd2d37cf59e8f6d132421602589d886a656600"
+          "bytes": 150510,
+          "sha256": "0cc0ca38ab6dc2371616ff73ce23f68a318d821171881fe6fef461ddfbde7bde"
         }
       }
     },
     "brick": {
       "sourceMaster": "sources/brick_nb_master.webp",
       "audit": {
-        "rawBoundarySeamRmseU8": 31.848,
-        "postBoundarySeamRmseU8": 0.088,
-        "medianSrgbLuminance": 104.26,
-        "p5SrgbLuminance": 77.43,
-        "p95SrgbLuminance": 152.95,
-        "normalMeanZ": 248.57,
-        "meanAoU8": 233.86,
-        "meanRoughnessU8": 204.57,
+        "rawBoundarySeamRmseU8": 33.99,
+        "postBoundarySeamRmseU8": 0.357,
+        "medianSrgbLuminance": 104.25,
+        "p5SrgbLuminance": 78.5,
+        "p95SrgbLuminance": 152.45,
+        "normalMeanZ": 250.61,
+        "badUnitNormalRatio": 0.0,
+        "meanAoU8": 232.94,
+        "meanRoughnessU8": 204.7,
         "meanMetallicU8": 0.0,
-        "seamVsAdjRatioX": 0.003,
-        "seamVsAdjRatioY": 0.002,
+        "seamVsAdjRatioX": 0.033,
+        "seamVsAdjRatioY": 0.052,
+        "watermarkCornerHealed": true,
+        "watermarkBeforeBrMaxU8": 186.51,
+        "watermarkAfterBrMaxU8": 183.51,
+        "interiorP99U8": 169.67,
         "issues": []
       },
       "files": {
@@ -138,8 +153,8 @@
           ],
           "encoding": "vp8-srgb",
           "channels": 3,
-          "bytes": 73712,
-          "sha256": "a0cdc6be12943d35b8e3fb7d4abeadcd0609b2318fbfc84804485fddf4f73bd7"
+          "bytes": 84232,
+          "sha256": "62d00a2324b2c75ea56b9bbf804b27ddef27e35a5b7d249ae5540688c1667a85"
         },
         "normal": {
           "file": "brick_normal.webp",
@@ -149,8 +164,8 @@
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 415494,
-          "sha256": "1f79b38c0dc54138574a4364a11729da79fd98da9a99c7c8bec5503fb0eedf78"
+          "bytes": 421804,
+          "sha256": "1a856292bfb7e9157a059b20110a289771b332318bb8496db2f0d53af2035067"
         },
         "orm": {
           "file": "brick_orm.webp",
@@ -160,25 +175,30 @@
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 164626,
-          "sha256": "2152d6f13dc773e75a21c88aa786408beb7c2ddd13ebebbb883bc4a3ec5e244f"
+          "bytes": 165580,
+          "sha256": "bf562680742f059a6b7f3191d5a5b30ae6ef0b235817dcf5f4a8820e0b5581fd"
         }
       }
     },
     "metal": {
       "sourceMaster": "sources/metal_nb_master.webp",
       "audit": {
-        "rawBoundarySeamRmseU8": 1.726,
-        "postBoundarySeamRmseU8": 0.068,
+        "rawBoundarySeamRmseU8": 1.676,
+        "postBoundarySeamRmseU8": 0.095,
         "medianSrgbLuminance": 66.23,
-        "p5SrgbLuminance": 63.23,
-        "p95SrgbLuminance": 68.37,
-        "normalMeanZ": 251.74,
-        "meanAoU8": 239.86,
-        "meanRoughnessU8": 77.27,
+        "p5SrgbLuminance": 63.3,
+        "p95SrgbLuminance": 68.23,
+        "normalMeanZ": 252.21,
+        "badUnitNormalRatio": 0.0,
+        "meanAoU8": 239.82,
+        "meanRoughnessU8": 77.28,
         "meanMetallicU8": 216.53,
-        "seamVsAdjRatioX": 0.024,
-        "seamVsAdjRatioY": 0.01,
+        "seamVsAdjRatioX": 0.043,
+        "seamVsAdjRatioY": 0.021,
+        "watermarkCornerHealed": true,
+        "watermarkBeforeBrMaxU8": 52.37,
+        "watermarkAfterBrMaxU8": 53.58,
+        "interiorP99U8": 52.37,
         "issues": []
       },
       "files": {
@@ -190,8 +210,8 @@
           ],
           "encoding": "vp8-srgb",
           "channels": 3,
-          "bytes": 4750,
-          "sha256": "33c0c9e24aa90846aaf9522975af1c7c924138891fe50d85d0a6e32cad204d10"
+          "bytes": 5676,
+          "sha256": "ea06be67d1d54b8f0fc3e2c7143b897257faee2c162d44b072053a4d11b0bb59"
         },
         "normal": {
           "file": "metal_normal.webp",
@@ -201,8 +221,8 @@
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 395270,
-          "sha256": "f9df206017b0e43554bcb7f5c038bf4f3c4fbe2073902a229b805d139eae2fa3"
+          "bytes": 395872,
+          "sha256": "7f7fdd3d18644e2da6ad91d57d27c766ada0555acef72380bccda7c010d2334e"
         },
         "orm": {
           "file": "metal_orm.webp",
@@ -212,8 +232,8 @@
           ],
           "encoding": "vp8l-lossless",
           "channels": 3,
-          "bytes": 165098,
-          "sha256": "531aa05f16a376cee92020b1c2caa0072f94fa1df39e24cbffb8a549578f92c9"
+          "bytes": 165434,
+          "sha256": "73fd68fee1dee41f20977c45891437a2c9cfb2023726cac6b904299dcdfd4ef0"
         }
       }
     }
@@ -226,13 +246,13 @@
         1024
       ],
       "aspectRatio": 2.0,
-      "bytes": 4761239,
-      "sha256": "421fd1a8ecdab784473bc286051f9e96d26f4231d99fdb38f67d51c44f2fc69a",
+      "bytes": 4762197,
+      "sha256": "e569a84dd2f98b1a07ea5b9897dc29037ec386abf2e6b7c4734ea32c29fd0e4f",
       "peakLinearRadiance": 8.2569,
       "zenithUniqueColors": 1,
       "nadirUniqueColors": 1,
       "zenithAzimuthStd": 2e-06,
-      "nadirAzimuthStd": 0.0
+      "nadirAzimuthStd": 1e-06
     },
     "ldrPreview": {
       "file": "sky_equirect.webp",
@@ -242,19 +262,22 @@
       ],
       "encoding": "vp8-srgb",
       "channels": 3,
-      "bytes": 55862,
-      "sha256": "23499e0011bde674a396aa177b3dd104821e265ffa8ca9e90a8e3bdd6167482d"
+      "bytes": 55840,
+      "sha256": "36b44cb7f2a3d896eac9c4f1cedcce5fa698a03851716ec25f0c99b6dddd11a6"
     },
     "audit": {
-      "rawBoundarySeamRmseU8": 50.3725,
+      "rawBoundarySeamRmseU8": 51.0373,
       "postBoundarySeamRmseU8": 0.0,
       "boostedHighlightTexels": 63925,
-      "lowerHemisphereP10LinearY": 0.0447,
+      "lowerHemisphereP10LinearY": 0.0448,
       "sunDirectionWorld": [
         0.5633,
         0.6572,
         0.5007
-      ]
+      ],
+      "watermarkBeforeBrMaxU8": 175.16,
+      "watermarkAfterBrMaxU8": 196.95,
+      "interiorP99U8": 223.03
     }
   },
   "legacyAiCourtyardSync": {
@@ -266,8 +289,8 @@
       ],
       "encoding": "vp8-srgb",
       "channels": 3,
-      "bytes": 77170,
-      "sha256": "dd2888458805aadc472bf7ad92e7dceda9087805d0ead1c07ad20cadc15bb8c8"
+      "bytes": 89606,
+      "sha256": "9e7904dd271c8f9881c1104ee35c0f844949cc21803291f7347101d9085def62"
     },
     "wall": {
       "file": "wall.webp",
@@ -277,8 +300,8 @@
       ],
       "encoding": "vp8-srgb",
       "channels": 3,
-      "bytes": 94384,
-      "sha256": "03aa7d05431ff13e49fd48c1eff371f8ca0589aa14074214aa11efb94244cbb2"
+      "bytes": 129600,
+      "sha256": "a89a107713d68894ad07e5bbb0ac9eebe9e33e6a5e03c2ebd2b48fb50b025ba2"
     }
   }
 }

@@ -25,6 +25,15 @@ import tempfile
 from pathlib import Path
 import numpy as np
 from PIL import Image
+from tactical_atlas_and_props import (
+    QuantizedGlbBuilder,
+    bake_clean_two_tone_gloves,
+    build_sculpted_sidearm_and_beacon,
+    crouch_articulate_mesh,
+    make_bdu_cloth_maps,
+    make_molle_carrier_maps,
+    project_cardinal_chart_uvs,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CACHE = Path(os.environ.get("FPS_UPSTREAM_CACHE", str(Path(tempfile.gettempdir()) / "fps-like-upstream-cache")))
@@ -1034,41 +1043,76 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
     earcup_l = make_dome_cap([helm_cx - 0.112, 1.652, helm_mid_z - 0.01], [0.044, 0.052, 0.036], rot_y=0.5 * math.pi, rings=7, segs=14)
     earcup_r = make_dome_cap([helm_cx + 0.112, 1.652, helm_mid_z - 0.01], [0.044, 0.052, 0.036], rot_y=-0.5 * math.pi, rings=7, segs=14)
 
-    gb = GlbBuilder()
-    c_alb, n_map, orm_map = make_cordura_micro_maps(256)
+    # Proud wrap-around ballistic goggles (reflective cobalt-cyan / solar-amber visor + matte black rubber gasket)
+    goggle_y = 1.662
+    goggle_z = helm_brow_z + 0.012
+    goggle_gasket = make_dome_cap([helm_cx, goggle_y, goggle_z + 0.004], [0.088, 0.034, 0.036], rings=7, segs=18)
+    goggle_visor = make_dome_cap([helm_cx, goggle_y, goggle_z - 0.003], [0.081, 0.027, 0.036], rings=8, segs=20)
+
+    # Sculpted two-tone Crye AirFlex 3D knee pads + dark retention straps positioned proudly on both knees
+    kpad_frames, kpad_caps, kpad_straps = [], [], []
+    for kp in (l_knee, r_knee):
+        kx, ky, kz = float(kp[0]), max(0.46, min(0.54, float(kp[1]))), float(kp[2]) - 0.058
+        kpad_frames.append(make_dome_cap([kx, ky, kz + 0.006], [0.068, 0.088, 0.040], rings=7, segs=14))
+        kpad_caps.append(make_dome_cap([kx, ky, kz - 0.004], [0.052, 0.066, 0.038], rings=7, segs=14))
+        kpad_straps.append(make_beveled_box([kx, ky + 0.028, kz + 0.048], [0.132, 0.018, 0.105], bevel=0.003))
+        kpad_straps.append(make_beveled_box([kx, ky - 0.030, kz + 0.048], [0.126, 0.018, 0.102], bevel=0.003))
+
+    # Upper-chest Velcro admin callsign patch + dark plate-carrier shoulder/cummerbund edge framing
+    admin_patch = make_beveled_box([chest_cx, 1.432, chest_front_z - 0.014], [0.115, 0.046, 0.010], bevel=0.002)
+    admin_pip = make_beveled_box([chest_cx + 0.034, 1.432, chest_front_z - 0.018], [0.032, 0.022, 0.006], bevel=0.001)
+
+    gb = QuantizedGlbBuilder(quantize=True)
+    bdu_alb, bdu_nrm, bdu_orm = make_bdu_cloth_maps(512)
+    car_alb, car_nrm, car_orm = make_molle_carrier_maps(512)
     m_alb, m_nrm, m_orm = make_brushed_anodized_maps(256)
-    alb_tex = gb.add_image_webp(c_alb, "OperatorCorduraAlbedo", lossless=True)
-    norm_tex = gb.add_image_webp(n_map, "OperatorCorduraNormal", lossless=True)
-    orm_tex = gb.add_image_webp(orm_map, "OperatorCorduraORM", lossless=True)
+    bdu_alb_tex = gb.add_image_webp(bdu_alb, "OperatorBduAlbedo", lossless=True)
+    bdu_nrm_tex = gb.add_image_webp(bdu_nrm, "OperatorBduNormal", lossless=True)
+    bdu_orm_tex = gb.add_image_webp(bdu_orm, "OperatorBduORM", lossless=True)
+    car_alb_tex = gb.add_image_webp(car_alb, "OperatorMolleAlbedo", lossless=True)
+    car_nrm_tex = gb.add_image_webp(car_nrm, "OperatorMolleNormal", lossless=True)
+    car_orm_tex = gb.add_image_webp(car_orm, "OperatorMolleORM", lossless=True)
     m_alb_tex = gb.add_image_webp(m_alb, "OperatorMetalAlbedo", lossless=True)
     m_nrm_tex = gb.add_image_webp(m_nrm, "OperatorMetalNormal", lossless=True)
     m_orm_tex = gb.add_image_webp(m_orm, "OperatorMetalORM", lossless=True)
 
-    def cordura_mat(name: str, metallic: float, rough: float, n_scale: float) -> dict:
-        return {
-            "name": name,
+    gb.materials.append(  # Mat 0: Grounded Slate-Charcoal Ripstop Combat BDU with High-Relief Cloth Folds
+        {
+            "name": "OperatorMatteBDU",
             "pbrMetallicRoughness": {
                 "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
-                "baseColorTexture": {"index": alb_tex},
-                "metallicFactor": metallic,
-                "roughnessFactor": rough,
-                "metallicRoughnessTexture": {"index": orm_tex},
+                "baseColorTexture": {"index": bdu_alb_tex},
+                "metallicFactor": 0.0,
+                "roughnessFactor": 0.93,
+                "metallicRoughnessTexture": {"index": bdu_orm_tex},
             },
-            "normalTexture": {"index": norm_tex, "scale": n_scale},
-            "occlusionTexture": {"index": orm_tex, "strength": 0.72},
+            "normalTexture": {"index": bdu_nrm_tex, "scale": 1.05},
+            "occlusionTexture": {"index": bdu_orm_tex, "strength": 0.85},
         }
-
-    gb.materials.append(cordura_mat("OperatorMatteBDU", 0.0, 0.97, 0.58))  # Mat 0
-    gb.materials.append(cordura_mat("OperatorCarrierAndHelmet", 0.04, 0.82, 0.48))  # Mat 1
-    gb.materials.append(  # Mat 2
+    )
+    gb.materials.append(  # Mat 1: Coyote-FDE 1000D Cordura Plate Carrier with Stitched MOLLE PALS Webbing
+        {
+            "name": "OperatorCarrierAndHelmet",
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+                "baseColorTexture": {"index": car_alb_tex},
+                "metallicFactor": 0.03,
+                "roughnessFactor": 0.80,
+                "metallicRoughnessTexture": {"index": car_orm_tex},
+            },
+            "normalTexture": {"index": car_nrm_tex, "scale": 0.95},
+            "occlusionTexture": {"index": car_orm_tex, "strength": 0.88},
+        }
+    )
+    gb.materials.append(  # Mat 2: Reflective Ballistic Goggles, NVG Optics & Brushed Gunmetal Carbine
         {
             "name": "OperatorVisorAndWeapon",
             "pbrMetallicRoughness": {
                 "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
                 "baseColorTexture": {"index": m_alb_tex},
                 "metallicRoughnessTexture": {"index": m_orm_tex},
-                "metallicFactor": 0.90,
-                "roughnessFactor": 0.24,
+                "metallicFactor": 0.92,
+                "roughnessFactor": 0.18,
             },
             "normalTexture": {"index": m_nrm_tex, "scale": 0.30},
             "occlusionTexture": {"index": m_orm_tex, "strength": 0.50},
@@ -1088,46 +1132,54 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
     root_nodes = []
     total_tris_per_op = 0
     for friendly in (True, False):
-        # Neutral deep matte tactical charcoal BDU (zero blue-grey cast!) + rich contrasting Coyote-FDE carrier
-        bdu_col = hex_rgb(0x2A2B2D if friendly else 0x2F2728)
-        boot_col = hex_rgb(0x18191B)
-        carrier_col = hex_rgb(0xC89E68 if friendly else 0xA65C3E)
-        helmet_col = hex_rgb(0x5E5242 if friendly else 0x483B33)
-        skin_col = hex_rgb(0xA4815E)
-        pouch_col = hex_rgb(0xB48952 if friendly else 0x8E4B30)
-        dark_gear = hex_rgb(0x1D1F22)
-        iff_col = hex_rgb(0x28E6D2 if friendly else 0xF75B31)
-        visor_col = hex_rgb(0x2AE2FF if friendly else 0xFF6B24)
-        nvg_lens_col = hex_rgb(0x28E0CE if friendly else 0x38C6AA)
-        metal_col = hex_rgb(0x83919E)
-        holo_fde = hex_rgb(0xBA9666)
-        ear_col = hex_rgb(0x2B2E32 if friendly else 0x332927)
+        # Grounded slate-charcoal / ranger-charcoal BDU (sRGB ~90..102 — NEVER flat dead-black!) + rich MOLLE Coyote-FDE carrier
+        bdu_col = hex_rgb(0x5A626B if friendly else 0x625650)
+        boot_col = hex_rgb(0x22252A)
+        carrier_col = hex_rgb(0xC99F69 if friendly else 0xAD6242)
+        helmet_col = hex_rgb(0x6C5E4B if friendly else 0x56463D)
+        skin_col = hex_rgb(0xAC8764)
+        pouch_col = hex_rgb(0xB98E56 if friendly else 0x965134)
+        dark_gear = hex_rgb(0x24282E)
+        iff_col = hex_rgb(0x2CF2DC if friendly else 0xFF6236)
+        visor_col = hex_rgb(0x40F4FF if friendly else 0xFF7D2A)
+        nvg_lens_col = hex_rgb(0x32EBDA if friendly else 0x42D2B4)
+        metal_col = hex_rgb(0x8C9AA8)
+        holo_fde = hex_rgb(0xC29D6C)
+        ear_col = hex_rgb(0x31363C if friendly else 0x3A2F2C)
 
         buckets = [dict(p=[], n=[], u=[], c=[], i=[], off=0) for _ in range(3)]
 
-        def push(mat, p, n, u, idx, base_c, scale=2.2, shade=False, iff=False, dark_below=None, crease_ao=None):
+        def push(mat, p, n, u, idx, base_c, scale=3.2, shade=False, iff=False, dark_below=None, crease_ao=None, vest_trim=False):
             bk = buckets[mat]
             p = np.asarray(p, dtype=np.float32)
             n = np.asarray(n, dtype=np.float32)
             p_in_len = len(p)
             idx_in = idx
-            p, n, uvq, idx_out = prepare_mesh_uvs(p, n, u, idx, scale=scale)
+            p, n, uvq, idx_out = project_cardinal_chart_uvs(p, n, u, idx, scale=scale)
             cols = np.tile(base_c[None, :], (len(p), 1))
             if crease_ao is not None:
                 if len(p) == p_in_len:
-                    cols = np.clip(cols * crease_ao[:, None], 0.02, 1.0)
+                    cols = np.clip(cols * crease_ao[:, None], 0.03, 1.0)
                 else:
-                    cols = np.clip(cols * crease_ao[idx_in.reshape(-1, 3)].reshape(-1)[:, None], 0.02, 1.0)
+                    cols = np.clip(cols * crease_ao[idx_in.reshape(-1, 3)].reshape(-1)[:, None], 0.03, 1.0)
             idx = idx_out
             if dark_below is not None:
                 cols[p[:, 1] < dark_below] = bdu_col
+            if vest_trim:
+                # Frame plate-carrier waist, armholes & lateral cummerbund with dark Cordura edge piping so vest is never a flat tan blob
+                border = (
+                    ((p[:, 1] > 1.06) & (p[:, 1] < 1.135))
+                    | ((p[:, 1] > 1.505) & (p[:, 1] < 1.565))
+                    | ((p[:, 1] > 1.12) & (p[:, 1] < 1.48) & (np.abs(p[:, 0]) > 0.165))
+                )
+                cols[border] = dark_gear
             if shade:
-                cav_ao = 0.88 + 0.12 * np.clip(n[:, 1], -0.6, 0.8)
-                leg_ground_ao = np.clip(0.80 + 0.20 * np.clip(p[:, 1] / 0.90, 0.0, 1.0), 0.78, 1.0)
-                cols = np.clip(cols * np.clip(cav_ao * leg_ground_ao, 0.68, 1.06)[:, None], 0.02, 1.0)
+                cav_ao = 0.88 + 0.14 * np.clip(n[:, 1], -0.6, 0.85)
+                leg_ground_ao = np.clip(0.84 + 0.16 * np.clip(p[:, 1] / 0.85, 0.0, 1.0), 0.82, 1.0)
+                cols = np.clip(cols * np.clip(cav_ao * leg_ground_ao, 0.72, 1.08)[:, None], 0.03, 1.0)
             if iff is not None and isinstance(iff, np.ndarray):
                 iff_v = iff if len(p) == p_in_len else iff[idx_in.reshape(-1, 3)].reshape(-1)
-                cols[iff_v == 1] = hex_rgb(0x12161C)
+                cols[iff_v == 1] = hex_rgb(0x161B22)
                 cols[iff_v == 2] = iff_col
             bk["p"].append(p)
             bk["n"].append(n)
@@ -1164,25 +1216,29 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
                 iff_code_all[border_m] = 1
                 iff_code_all[inner_m] = 2
 
-            # Phong-subdivide & weld smooth vertex normals on ALL organic BAMEN meshes so zero flat low-poly facets remain!
-            ap, an, uv_sub, idx = phong_subdivide_organic(ap, uv, idx, alpha=0.38)
-            uv = uv_sub if uv_sub is not None else uv
+            # Phong-subdivide organic BDU cloth & visor; weld smooth normals on hard armor/helmet to keep 4-stance GLB <= 110k tris!
+            if mname in ("Soldier_Clothes", "Soldier_Flesh"):
+                ap, an, uv_sub, idx = phong_subdivide_organic(ap, uv, idx, alpha=0.38)
+                uv = uv_sub if uv_sub is not None else uv
+            else:
+                bp_sub = bind_p
+                an = recompute_vertex_normals(ap, idx, weld_ref=ap)
             crease_ao_all = None
             if mname in ("Soldier_Clothes", "Soldier_Fabric"):
                 y = ap[:, 1]
-                mask = smoothstep(0.22, 0.34, y) * (1.0 - smoothstep(1.42, 1.52, y))
+                mask = smoothstep(0.20, 0.32, y) * (1.0 - smoothstep(1.44, 1.54, y))
                 if mname == "Soldier_Fabric":
                     mask = mask * (1.0 - smoothstep(1.05, 1.15, y))
                 fold_wave = (
-                    0.0075 * np.sin(y * 26.0 + ap[:, 0] * 12.0 + ap[:, 2] * 8.0)
-                    + 0.0045 * np.cos(y * 44.0 - ap[:, 2] * 15.0)
-                    + 0.0022 * np.sin(y * 68.0 + ap[:, 0] * 22.0)
+                    0.0095 * np.sin(y * 25.0 + ap[:, 0] * 13.0 + ap[:, 2] * 9.0)
+                    + 0.0055 * np.cos(y * 42.0 - ap[:, 2] * 16.0)
+                    + 0.0028 * np.sin(y * 64.0 + ap[:, 0] * 20.0)
                 )
                 disp = fold_wave * mask
                 ap_ref = ap.copy()
                 ap = (ap + an * disp[:, None].astype(np.float32)).astype(np.float32)
                 an = recompute_vertex_normals(ap, idx, weld_ref=ap_ref)
-                crease_ao_all = np.clip(1.0 + disp * 44.0, 0.50, 1.28).astype(np.float32)
+                crease_ao_all = np.clip(1.0 + disp * 48.0, 0.54, 1.28).astype(np.float32)
             tri = idx.reshape(-1, 3)
             cen_y = ap[tri, 1].mean(axis=1)
             if mname in ("Soldier_Clothes", "Soldier_Flesh", "Soldier_Boots", "Soldier_Shoes", "Soldier_Skin"):
@@ -1221,24 +1277,39 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
                         col = helmet_col
                     else:
                         col = carrier_col
-                    push(1, ap[used], an[used], uv[used], sub_idx, col, scale=2.2, shade=True, dark_below=(1.04 if mname == "Soldier_Armor" else None))
+                    # Preserve native sculpted knee/hip armor contrast (no dark_below=1.04 wipe!) + dark Cordura vest edge piping
+                    push(
+                        1,
+                        ap[used],
+                        an[used],
+                        None if mname in ("Soldier_Armor", "Soldier_Elements") else uv[used],
+                        sub_idx,
+                        col,
+                        scale=3.8,
+                        shade=True,
+                        vest_trim=(mname == "Soldier_Armor"),
+                    )
 
-        # Mat 0 (dark webbing & equipment contrast — zero boxy hip/leg rectangles!):
-        for part in pouch_frames + molle_straps + stanag_tops:
-            push_part(0, part, dark_gear, scale=2.2)
+        # Mat 0 (dark webbing, Crye knee-pad hard impact caps & straps, goggle gasket, admin patch):
+        for part in pouch_frames + molle_straps + stanag_tops + kpad_caps + kpad_straps:
+            push_part(0, part, dark_gear, scale=3.2)
+        push_part(0, goggle_gasket, hex_rgb(0x15181D), scale=3.2)
+        push_part(0, admin_patch, dark_gear, scale=3.2)
+        push_part(0, admin_pip, iff_col, scale=3.2)
         for part in retention_tabs:
-            push_part(1, part, carrier_col, scale=2.2)
-        push_part(0, radio, dark_gear, scale=2.2)
-        push_part(0, nvg_counterweight, dark_gear, scale=2.2)
+            push_part(1, part, carrier_col, scale=3.8)
+        push_part(0, radio, dark_gear, scale=3.2)
+        push_part(0, nvg_counterweight, dark_gear, scale=3.2)
         for part in back_pack_parts:
-            push_part(0, part, dark_gear, scale=2.2)
-        # Mat 1 (contoured 3D STANAG chest pouches, ear-pro, Wilcox shroud; native sculpted Soldier_Armor & Soldier_Iron provide vest & knee pads!)
-        for part in pouches:
-            push_part(1, part, pouch_col, scale=2.2)
-        push_part(1, earcup_l, ear_col, scale=2.2)
-        push_part(1, earcup_r, ear_col, scale=2.2)
-        push_part(1, nvg_shroud, hex_rgb(0x4A4034), scale=2.2)
-        # Mat 2 (hardware & optics): NVG arm/tubes/lenses/bridge, whip antenna, held carbine + EXPS3 (native Soldier_Glass provides goggles!)
+            push_part(0, part, dark_gear, scale=3.2)
+        # Mat 1 (contoured 3D STANAG chest pouches with stitched MOLLE UVs, Crye knee-pad Coyote surrounds, ear-pro, Wilcox shroud)
+        for part in pouches + kpad_frames:
+            push_part(1, part, pouch_col, scale=4.2)
+        push_part(1, earcup_l, ear_col, scale=3.2)
+        push_part(1, earcup_r, ear_col, scale=3.2)
+        push_part(1, nvg_shroud, hex_rgb(0x524639), scale=3.2)
+        # Mat 2 (hardware & optics): proud wrap-around reflective goggles, NVG arm/tubes/lenses/bridge, whip antenna, held carbine + EXPS3
+        push_part(2, goggle_visor, visor_col, scale=6.0)
         push_part(2, nvg_arm, hex_rgb(0x3A424C))
         for part in nvg_tubes:
             push_part(2, part, hex_rgb(0x1B2027))
@@ -1253,19 +1324,61 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
 
         team = "Friendly" if friendly else "Enemy"
         mesh_names = (f"{team}BduMesh", f"{team}CarrierHelmetMesh", f"{team}VisorWeaponMesh")
-        node_ids = []
+        stand_node_ids = []
+        crouch_node_ids = []
         tris_now = 0
         for mat, bk in enumerate(buckets):
+            vp = np.vstack(bk["p"])
+            vn = np.vstack(bk["n"])
+            vu = np.vstack(bk["u"])
+            vc = np.vstack(bk["c"])
             gidx = np.concatenate(bk["i"])
             tris_now += len(gidx) // 3
-            mesh_idx = gb.add_primitive_mesh(
-                mesh_names[mat], np.vstack(bk["p"]), np.vstack(bk["n"]), np.vstack(bk["u"]), gidx, mat, np.vstack(bk["c"])
-            )
-            node_ids.append(len(gb.nodes))
-            gb.nodes.append({"name": mesh_names[mat].replace("Mesh", ""), "mesh": mesh_idx})
+
+            # 1) Standing operator: split Mat 0 BDU into Torso + Hip-Pivoted LeftLeg & RightLeg for bipedal stride animation
+            if mat == 0:
+                tri_m = gidx.reshape(-1, 3)
+                tc = vp[tri_m].mean(axis=1)
+                is_leg = tc[:, 1] < 0.88
+                l_mask = is_leg & (tc[:, 0] < 0.0)
+                r_mask = is_leg & (tc[:, 0] >= 0.0)
+                t_mask = ~is_leg
+                sub_specs = [
+                    (f"{team}BduTorso", t_mask, None, "torso"),
+                    (f"{team}LeftLeg", l_mask, np.array([-0.095, 0.88, 0.0], dtype=np.float32), "left-leg"),
+                    (f"{team}RightLeg", r_mask, np.array([0.095, 0.88, 0.0], dtype=np.float32), "right-leg"),
+                ]
+                for sname, smask, spivot, srole in sub_specs:
+                    sel = tri_m[smask]
+                    if len(sel) == 0:
+                        continue
+                    used_v, inv_v = np.unique(sel.ravel(), return_inverse=True)
+                    pts_local = vp[used_v] - spivot if spivot is not None else vp[used_v]
+                    mid = gb.add_primitive_mesh(f"{sname}Mesh", pts_local, vn[used_v], vu[used_v], inv_v.astype(np.uint32), mat, vc[used_v])
+                    nd: dict[str, object] = {"name": sname, "mesh": mid, "extras": {"role": srole}}
+                    if spivot is not None:
+                        nd["translation"] = [round(float(x), 6) for x in spivot]
+                    stand_node_ids.append(len(gb.nodes))
+                    gb.nodes.append(nd)
+            else:
+                mesh_idx = gb.add_primitive_mesh(mesh_names[mat], vp, vn, vu, gidx, mat, vc)
+                stand_node_ids.append(len(gb.nodes))
+                gb.nodes.append({"name": mesh_names[mat].replace("Mesh", ""), "mesh": mesh_idx})
+
+            # 2) True anatomical bent-knee crouch stance (eliminates scale.y=0.65 accordion squash!)
+            cp, cn = crouch_articulate_mesh(vp, vn, gidx)
+            cmid = gb.add_primitive_mesh(f"{team}Crouch_{mesh_names[mat]}", cp, cn, vu, gidx, mat, vc)
+            crouch_node_ids.append(len(gb.nodes))
+            gb.nodes.append({"name": f"{team}Crouch_{mat}", "mesh": cmid})
+
         n_root = len(gb.nodes)
-        gb.nodes.append({"name": "OperatorFriendly" if friendly else "OperatorEnemy", "children": node_ids})
+        gb.nodes.append({"name": "OperatorFriendly" if friendly else "OperatorEnemy", "children": stand_node_ids})
         root_nodes.append(n_root)
+
+        n_crouch_root = len(gb.nodes)
+        gb.nodes.append({"name": "OperatorFriendlyCrouch" if friendly else "OperatorEnemyCrouch", "children": crouch_node_ids})
+        root_nodes.append(n_crouch_root)
+
         if friendly:
             total_tris_per_op = int(tris_now)
 
@@ -1344,26 +1457,11 @@ def build_fp_rx24_glb(cache_dir: Path, m4_parts: dict) -> dict:
     m4_mr_out[..., 1] = np.clip(metal_mask * rough_metal + (1.0 - metal_mask) * rough_poly, 38.0, 236.0)
     m4_orm = np.clip(np.round(m4_mr_out), 0, 255).astype(np.uint8)
 
-    # 2. DJMaesen 1P arms at 1024x1024: unmistakable high-contrast two-tone Coyote-Tan leather + dark Carbon-Knuckle shells
-    arm_nrm = load_tex(g_a, bc_a, 0, Image.Resampling.BILINEAR).astype(np.uint8)
+    # 2. DJMaesen 1P arms at 1024x1024: razor-clean UV-island two-tone Coyote-Tan suede + woven Carbon-Knuckle shells (zero pixel-noise speckling!)
+    arm_nrm_raw = load_tex(g_a, bc_a, 0, Image.Resampling.BILINEAR).astype(np.uint8)
     arm_orm_raw = load_tex(g_a, bc_a, 1, Image.Resampling.BILINEAR)
     arm_base_raw = load_tex(g_a, bc_a, 2, Image.Resampling.LANCZOS)
-
-    lum = 0.2126 * arm_base_raw[..., 0] + 0.7152 * arm_base_raw[..., 1] + 0.0722 * arm_base_raw[..., 2]
-    lum_n = np.clip((lum - np.percentile(lum, 10)) / max(float(np.percentile(lum, 92) - np.percentile(lum, 10)), 1.0), 0.0, 1.0)
-    # On HandsGlove UV island, soft Nomex/suede panels have ORM roughness ~168..211 & luma ~34..47, while molded carbon knuckles & palm pads have roughness ~114..148 & luma ~21..30!
-    t_rough = np.clip((arm_orm_raw[..., 1] - 138.0) / 28.0, 0.0, 1.0)
-    t_lum = np.clip((lum - 24.0) / 11.0, 0.0, 1.0)
-    panel_t = t_rough * t_lum
-    glove_t = panel_t * panel_t * (3.0 - 2.0 * panel_t)
-    coyote = np.array([224.0, 182.0, 124.0], dtype=np.float32)[None, None, :]
-    carbon = np.array([24.0, 28.0, 35.0], dtype=np.float32)[None, None, :]
-    ao_shade = np.clip(arm_orm_raw[..., 0] / 255.0, 0.74, 1.0)[..., None]
-    glove_col = np.clip((glove_t[..., None] * coyote + (1.0 - glove_t[..., None]) * carbon) * ao_shade, 18.0, 242.0).astype(np.uint8)
-
-    charcoal = np.array([44.0, 51.0, 60.0], dtype=np.float32)[None, None, :]
-    sleeve_col = np.clip(charcoal * (0.76 + 0.48 * lum_n[..., None]) * ao_shade, 18.0, 108.0).astype(np.uint8)
-    arm_orm = np.clip(arm_orm_raw, 0, 255).astype(np.uint8)
+    glove_col, sleeve_col, arm_nrm, arm_orm = bake_clean_two_tone_gloves(arm_nrm_raw, arm_orm_raw, arm_base_raw)
 
     # 3. Map M4A1 & Arms into FPS-LIke 1P weapon local coordinates:
     #    T_wp[2] = -0.325 + rear stock trim at z_local <= -0.015 prevents buttstock slab from EVER swinging into camera during reload!
@@ -1478,7 +1576,7 @@ def build_fp_rx24_glb(cache_dir: Path, m4_parts: dict) -> dict:
     right_prims = extract_arm_prims(1, np.array([0.0, 0.0962, -0.1321], dtype=np.float32), r_grip_target, droop_left=False)
     left_prims = extract_arm_prims(0, np.array([0.0013, 0.1361, -0.5677], dtype=np.float32), l_grip_target, droop_left=True)
 
-    gb = GlbBuilder()
+    gb = QuantizedGlbBuilder(quantize=True)
     t_m4_col = gb.add_image_webp(m4_col, "RX24_Albedo")
     t_m4_nrm = gb.add_image_webp(m4_nrm, "RX24_Normal", lossless=True)
     t_m4_orm = gb.add_image_webp(m4_orm, "RX24_ORM", lossless=True)
@@ -1645,10 +1743,60 @@ def build_fp_rx24_glb(cache_dir: Path, m4_parts: dict) -> dict:
     n_root = len(gb.nodes)
     gb.nodes.append({"name": "rx24-aaa-root", "children": [n_static, n_mag, n_bolt, n_trig, n_supp, n_holo, n_muz]})
 
+    # 5. Sculpted PBR 1P P9 Tactical Sidearm + Sculpted Armored Relay Beacon (eliminates AT-01/AT-02 primitive boxes)
+    props = build_sculpted_sidearm_and_beacon(make_beveled_box, make_cylinder_mesh, merge_meshes)
+    p9_r_grip = np.array([0.004, -0.068, -0.145], dtype=np.float32)
+    p9_l_grip = np.array([-0.016, -0.068, -0.165], dtype=np.float32)
+    p9_right_prims = extract_arm_prims(1, np.array([0.0, 0.0962, -0.1321], dtype=np.float32), p9_r_grip, droop_left=False)
+    p9_left_prims = extract_arm_prims(0, np.array([0.0013, 0.1361, -0.5677], dtype=np.float32), p9_l_grip, droop_left=True)
+
+    m_p9_frame = gb.add_primitive_mesh("P9FrameMesh", *props["p9_frame"], 2)
+    m_p9_barrel = gb.add_primitive_mesh("P9BarrelMesh", *props["p9_barrel"], 5)
+    m_p9_slide = gb.add_primitive_mesh("P9SlideMesh", *props["p9_slide"], 5)
+    m_p9_mag = gb.add_primitive_mesh("P9MagMesh", *props["p9_mag"], 2)
+
+    n_p9_fr = len(gb.nodes); gb.nodes.append({"name": "p9-frame", "mesh": m_p9_frame})
+    n_p9_br = len(gb.nodes); gb.nodes.append({"name": "p9-barrel", "mesh": m_p9_barrel})
+    n_p9_st = len(gb.nodes); gb.nodes.append({"name": "p9-static", "children": [n_p9_fr, n_p9_br]})
+    n_p9_sl = len(gb.nodes); gb.nodes.append({"name": "p9-slide", "mesh": m_p9_slide, "translation": [round(float(x), 6) for x in props["p9_slide_pivot"]]})
+    n_p9_mg = len(gb.nodes); gb.nodes.append({"name": "p9-magazine", "mesh": m_p9_mag, "translation": [round(float(x), 6) for x in props["p9_mag_pivot"]]})
+    n_p9_tr = add_arm_group("p9-trigger-arm", p9_right_prims)
+    n_p9_sp = add_arm_group("p9-support-arm", p9_left_prims, pivot=p9_l_grip, role="support")
+    n_p9_mz = len(gb.nodes); gb.nodes.append({"name": "p9-muzzle", "translation": [round(float(x), 6) for x in props["p9_muzzle"]]})
+    n_p9_root = len(gb.nodes)
+    gb.nodes.append({"name": "p9-aaa-root", "children": [n_p9_st, n_p9_sl, n_p9_mg, n_p9_tr, n_p9_sp, n_p9_mz]})
+
+    # Mat 6: Glowing Amber Relay Transponder Core (full PBR texture bindings for a1dbv AT-02 gate compliance)
+    gb.materials.append(
+        {
+            "name": "RelayBeaconAmberCore",
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [1.0, 0.68, 0.20, 1.0],
+                "baseColorTexture": {"index": t_anod_alb},
+                "metallicRoughnessTexture": {"index": t_anod_orm},
+                "metallicFactor": 0.15,
+                "roughnessFactor": 0.28,
+            },
+            "normalTexture": {"index": t_anod_nrm, "scale": 0.25},
+            "occlusionTexture": {"index": t_anod_orm, "strength": 0.45},
+            "emissiveFactor": [1.0, 0.58, 0.12],
+        }
+    )
+    m_bc_fde = gb.add_primitive_mesh("BeaconFdeMesh", *props["beacon_fde"], 1)
+    m_bc_drk = gb.add_primitive_mesh("BeaconDarkMesh", *props["beacon_dark"], 2)
+    m_bc_stl = gb.add_primitive_mesh("BeaconSteelMesh", *props["beacon_steel"], 5)
+    m_bc_amb = gb.add_primitive_mesh("BeaconAmberMesh", *props["beacon_amber"], 6)
+    n_bc_1 = len(gb.nodes); gb.nodes.append({"name": "beacon-fde", "mesh": m_bc_fde})
+    n_bc_2 = len(gb.nodes); gb.nodes.append({"name": "beacon-dark", "mesh": m_bc_drk})
+    n_bc_3 = len(gb.nodes); gb.nodes.append({"name": "beacon-steel", "mesh": m_bc_stl})
+    n_bc_4 = len(gb.nodes); gb.nodes.append({"name": "beacon-core", "mesh": m_bc_amb})
+    n_beacon_root = len(gb.nodes)
+    gb.nodes.append({"name": "relay-beacon-root", "children": [n_bc_1, n_bc_2, n_bc_3, n_bc_4]})
+
     total_tris = sum(int(gb.accessors[m["primitives"][0]["indices"]]["count"]) // 3 for m in gb.meshes)
     meta = gb.save(
         OUT_WP_DIR / "fp_rx24_rig.glb",
-        [n_root],
+        [n_root, n_p9_root, n_beacon_root],
         extras={
             "totalTriangles": total_tris,
             "muzzle": [round(float(x), 6) for x in muzzle_pt],

@@ -88,12 +88,25 @@ export function createLightingPost(renderer:THREE.WebGLRenderer,scene:THREE.Scen
   ao.noiseTexture=new THREE.DataTexture(new Float32Array([.13,-.71,.39,-.23,.89,.47,-.53,.07,-.37,.67,-.97,.31,.59,-.11,.79,-.43]),4,4,THREE.RedFormat,THREE.FloatType);
   ao.noiseTexture.wrapS=ao.noiseTexture.wrapT=THREE.RepeatWrapping;ao.noiseTexture.needsUpdate=true;
   ao.ssaoMaterial.uniforms['tNoise']!.value=ao.noiseTexture;
-  ao.kernelRadius=.65;ao.minDistance=.001;ao.maxDistance=.008;
+  ao.kernelRadius=.86;ao.minDistance=.0008;ao.maxDistance=.018;
   const grade=new ShaderPass({
-    uniforms:{tDiffuse:{value:null}},
+    uniforms:{tDiffuse:{value:null},uTexel:{value:new THREE.Vector2(1/1280,1/720)}},
     vertexShader:'varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
-    fragmentShader:`uniform sampler2D tDiffuse; varying vec2 vUv;
-      void main(){vec4 source=texture2D(tDiffuse,vUv);vec3 c=source.rgb;
+    fragmentShader:`uniform sampler2D tDiffuse; uniform vec2 uTexel; varying vec2 vUv;
+      vec3 hdrBloomTap(vec2 uv){
+        vec3 s=texture2D(tDiffuse,uv).rgb;
+        float lum=dot(s,vec3(.2126,.7152,.0722));
+        return s*max(0.0,lum-1.18)/(lum+0.35);
+      }
+      void main(){
+        vec4 source=texture2D(tDiffuse,vUv);vec3 c=source.rgb;
+        vec2 r1=uTexel*2.5, r2=uTexel*6.0;
+        vec3 bloom=(
+          hdrBloomTap(vUv+vec2(r1.x,0.0))+hdrBloomTap(vUv-vec2(r1.x,0.0))+
+          hdrBloomTap(vUv+vec2(0.0,r1.y))+hdrBloomTap(vUv-vec2(0.0,r1.y))+
+          0.65*(hdrBloomTap(vUv+r2)+hdrBloomTap(vUv-r2)+hdrBloomTap(vUv+vec2(r2.x,-r2.y))+hdrBloomTap(vUv+vec2(-r2.x,r2.y)))
+        )*0.075;
+        c+=bloom;
         float l=dot(c,vec3(.2126,.7152,.0722));
         vec3 balance=mix(vec3(.95,1.0,1.025),vec3(1.025,1.0,.97),smoothstep(.04,.65,l));
         gl_FragColor=vec4(max(c*balance,vec3(0.0)),source.a);}`
@@ -342,7 +355,7 @@ export function createLightingPost(renderer:THREE.WebGLRenderer,scene:THREE.Scen
   return {
     stats,
     invalidate(){cacheDirty=true;},
-    resize(width:number,height:number,pixelRatio:number){composer.setPixelRatio(pixelRatio);composer.setSize(width,height);ao.setSize(Math.max(1,Math.floor(width*pixelRatio/2)),Math.max(1,Math.floor(height*pixelRatio/2)));},
+    resize(width:number,height:number,pixelRatio:number){composer.setPixelRatio(pixelRatio);composer.setSize(width,height);const pw=Math.max(1,Math.floor(width*pixelRatio)),ph=Math.max(1,Math.floor(height*pixelRatio));(grade.uniforms['uTexel']!.value as THREE.Vector2).set(1/pw,1/ph);ao.setSize(Math.max(1,Math.floor(pw/2)),Math.max(1,Math.floor(ph/2)));},
     render(){
       ao.ssaoMaterial.uniforms['cameraProjectionMatrix']!.value.copy(camera.projectionMatrix);
       ao.ssaoMaterial.uniforms['cameraInverseProjectionMatrix']!.value.copy(camera.projectionMatrixInverse);

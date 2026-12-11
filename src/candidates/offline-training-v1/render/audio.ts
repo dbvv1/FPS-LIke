@@ -64,7 +64,7 @@ type ActiveVoice = ActiveVoiceInfo & {
   localReload: boolean;
   source: AudioBufferSourceNode;
   gainNode: GainNode;
-  pannerNode: StereoPannerNode;
+  pannerNode: AudioNode;
   filterNode: BiquadFilterNode | null;
 };
 
@@ -79,6 +79,7 @@ type CandidateVoice = {
   occluded: boolean;
   wallCount: number;
   localReload: boolean;
+  sourcePoint?: Vec3;
 };
 
 /** Piecewise tactical distance falloff: near clarity plateau, steep mid-field gradient, smooth far taper. */
@@ -314,12 +315,37 @@ export class Soundscape {
   /** Immediately mixes a batch of spatial/tactical sound requests against the listener state. */
   mixBatch(requests: readonly SpatialMixRequest[], player: Actor, yaw: number, walls: readonly Box[] = MAP.walls) {
     if (this.disposed || !this.enabled || !this.context || this.context.state !== 'running' || requests.length === 0) return;
+    this.syncListenerOrientation(player, yaw);
     const candidates: CandidateVoice[] = [];
     for (let i = 0; i < requests.length; i++) {
       const candidate = this.buildCandidate(requests[i]!, player, yaw, walls);
       if (candidate) candidates.push(candidate);
     }
     this.commitCandidates(candidates, 0);
+  }
+
+  private syncListenerOrientation(player: Actor, yaw: number) {
+    const listener = (this.context as (AudioContext & { listener?: AudioListener }) | null)?.listener;
+    if (!listener) return;
+    const lx = player.position.x;
+    const ly = player.position.y + (player.input?.crouch ? 1.05 : 1.55);
+    const lz = -player.position.z;
+    const fx = Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    if (listener.positionX && listener.forwardX && listener.upY) {
+      listener.positionX.value = lx;
+      listener.positionY.value = ly;
+      listener.positionZ.value = lz;
+      listener.forwardX.value = fx;
+      listener.forwardY.value = 0;
+      listener.forwardZ.value = fz;
+      listener.upX.value = 0;
+      listener.upY.value = 1;
+      listener.upZ.value = 0;
+    } else if (typeof listener.setPosition === 'function' && typeof listener.setOrientation === 'function') {
+      listener.setPosition(lx, ly, lz);
+      listener.setOrientation(fx, 0, fz, 0, 1, 0);
+    }
   }
 
   update(state: GameState, player: Actor, yaw: number, audibleIds: number[]) {
@@ -531,7 +557,10 @@ export class Soundscape {
       queued.length = 0;
     }
 
-    if (candidates.length > 0) this.commitCandidates(candidates, state.time);
+    if (candidates.length > 0) {
+      this.syncListenerOrientation(player, yaw);
+      this.commitCandidates(candidates, state.time);
+    }
     if (freshResult) this.playResult(freshResult.cue);
   }
 
@@ -652,6 +681,7 @@ export class Soundscape {
       occluded: occlusion.occluded,
       wallCount: occlusion.wallCount,
       localReload,
+      sourcePoint,
     };
   }
 
@@ -784,12 +814,34 @@ export class Soundscape {
 
     const source = c.createBufferSource();
     const gainNode = c.createGain();
-    const pannerNode = c.createStereoPanner();
+    let pannerNode: AudioNode;
+    if (candidate.sourcePoint && typeof c.createPanner === 'function') {
+      const hrtf = c.createPanner();
+      hrtf.panningModel = 'HRTF';
+      hrtf.distanceModel = 'linear';
+      hrtf.refDistance = 1;
+      hrtf.maxDistance = 10000;
+      hrtf.rolloffFactor = 0;
+      const sx = candidate.sourcePoint.x;
+      const sy = candidate.sourcePoint.y;
+      const sz = -candidate.sourcePoint.z;
+      if (hrtf.positionX) {
+        hrtf.positionX.value = sx;
+        hrtf.positionY.value = sy;
+        hrtf.positionZ.value = sz;
+      } else if (typeof hrtf.setPosition === 'function') {
+        hrtf.setPosition(sx, sy, sz);
+      }
+      pannerNode = hrtf;
+    } else {
+      const sp = c.createStereoPanner();
+      sp.pan.value = candidate.pan;
+      pannerNode = sp;
+    }
     const filterNode = typeof c.createBiquadFilter === 'function' ? c.createBiquadFilter() : null;
 
     source.buffer = buffer;
     gainNode.gain.value = candidate.baseGain;
-    pannerNode.pan.value = candidate.pan;
     if (filterNode) {
       filterNode.type = 'lowpass';
       filterNode.frequency.value = candidate.cutoffHz;

@@ -30,7 +30,7 @@ const scratchReaction: ActorReaction = { visible: true, fall: 0, flinch: 0 };
 const scratchImpacts: ShotEffect[] = [];
 const scratchTactical: TacticalVisuals = { smokes: [], recons: [], revealedActors: [], insideSmokeAlpha: 0 };
 
-type ActorPoseCache = { x: number; y: number; z: number; yaw: number; crouch: boolean; angle: number };
+type ActorPoseCache = { x: number; y: number; z: number; yaw: number; crouch: boolean; angle: number; stride: number };
 type ArmPoseCache = { x: number; y: number; z: number; pitch: number; roll: number; px: number; py: number; pz: number };
 
 export class View {
@@ -68,6 +68,7 @@ export class View {
   private weapon = new THREE.Group();
   private rifle = new THREE.Group();
   private fpRifleGlbGroup = new THREE.Group();
+  private fpSidearmGlbGroup = new THREE.Group();
   private pistol = new THREE.Group();
   private flash = new THREE.Mesh(
     new THREE.SphereGeometry(0.022, 8, 6),
@@ -121,14 +122,16 @@ export class View {
         // caps and the observation block stay outside it, keeping texels dense.
         Object.assign(sun.shadow.camera,{left:-17,right:17,top:17,bottom:-17,near:1,far:70});
         sun.shadow.camera.updateProjectionMatrix();sun.shadow.normalBias=.03;sun.shadow.bias=-.00016;
+        const glCtx=this.renderer.getContext?.();const dbgExt=glCtx?.getExtension?.('WEBGL_debug_renderer_info');
+        const unmaskedGl=String(dbgExt&&glCtx?glCtx.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL):'');
+        const softwareGl=/SwiftShader|llvmpipe|Software/i.test(unmaskedGl);
         this.sky=createCourtyardSky(this.renderer,sun.position,envTex=>{
-          this.scene.environment=envTex;
-          this.scene.environmentIntensity=.74;
+          if(!softwareGl){this.scene.environment=envTex;this.scene.environmentIntensity=.74;}
           this.rolesDirty=true;
         });
         this.scene.add(this.sky.mesh);
         this.geometries.add(this.sky.mesh.geometry);this.materials.add(this.sky.mesh.material);
-        if(this.sky.environment){
+        if(this.sky.environment&&!softwareGl){
           this.scene.environment=this.sky.environment.texture;this.scene.environmentIntensity=.58;
         }
         this.post=createLightingPost(this.renderer,this.scene,this.camera);
@@ -302,6 +305,8 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
     this.makeWeapon(this.rifle, false); this.makeWeapon(this.pistol, true);
     this.fpRifleGlbGroup.visible = false;
     this.fpRifleGlbGroup.userData.lightingCue = true;
+    this.fpSidearmGlbGroup.visible = false;
+    this.fpSidearmGlbGroup.userData.lightingCue = true;
     if (this.dressing && typeof window !== 'undefined') {
       const maxAnisotropy = this.renderer.capabilities?.getMaxAnisotropy?.() ?? 4;
       this.pbrPack = new CourtyardPbrPack();
@@ -315,10 +320,11 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
       this.tacticalAssets = new TacticalGlbAssets();
       void this.tacticalAssets.start(this.fpRifleGlbGroup, maxAnisotropy, () => {
         this.upgradeActorsToSculptedGlb();
+        this.upgradeBombToSculptedGlb();
         this.rolesDirty = true;
-      });
+      }, this.fpSidearmGlbGroup);
     }
-    this.weapon.add(this.rifle, this.fpRifleGlbGroup, this.pistol, this.flash, this.muzzleLight, this.muzzleLight.target, this.ballistics.muzzleStar); this.flash.position.set(0.01, 0.03, -0.7); this.flash.visible = false;
+    this.weapon.add(this.rifle, this.fpRifleGlbGroup, this.pistol, this.fpSidearmGlbGroup, this.flash, this.muzzleLight, this.muzzleLight.target, this.ballistics.muzzleStar); this.flash.position.set(0.01, 0.03, -0.7); this.flash.visible = false;
     this.muzzleLight.position.set(0.04, 0.05, -0.74); this.muzzleLight.target.position.set(0.01, -0.02, -3.2); this.muzzleLight.intensity = 0;
     this.weapon.userData.lightingCue=true;
     this.camera.add(this.weapon); this.scene.add(this.camera);
@@ -619,13 +625,18 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
     this.weapon.rotation.set(pose.pitch, 0, pose.roll, 'ZYX');
     this.weapon.visible = !observer && player.hp > 0;
     const useGlbFpRifle = Boolean(this.tacticalAssets?.fpRifleReady);
+    const useGlbFpSidearm = Boolean(this.tacticalAssets?.fpSidearmReady);
     this.rifle.visible = !useGlbFpRifle && player.weapon === 'rifle';
     this.fpRifleGlbGroup.visible = useGlbFpRifle && this.weapon.visible && player.weapon === 'rifle';
-    this.pistol.visible = player.weapon === 'pistol';
+    this.pistol.visible = !useGlbFpSidearm && player.weapon === 'pistol';
+    this.fpSidearmGlbGroup.visible = useGlbFpSidearm && this.weapon.visible && player.weapon === 'pistol';
     if (useGlbFpRifle) {
       this.tacticalAssets!.updateFpRiflePose(pose, this.weapon.visible && player.weapon === 'rifle');
     }
-    if (this.weapon.visible && (!useGlbFpRifle || player.weapon !== 'rifle')) {
+    if (useGlbFpSidearm) {
+      this.tacticalAssets!.updateFpSidearmPose(pose, this.weapon.visible && player.weapon === 'pistol');
+    }
+    if (this.weapon.visible && ((player.weapon === 'rifle' && !useGlbFpRifle) || (player.weapon === 'pistol' && !useGlbFpSidearm))) {
       const activeGroup = player.weapon === 'rifle' ? this.rifle : this.pistol;
       const children = activeGroup.children;
       for (let c = 0; c < children.length; c++) {
@@ -664,19 +675,20 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
     }
     const muzzle = useGlbFpRifle && player.weapon === 'rifle'
       ? this.tacticalAssets!.muzzle
-      : weaponMuzzle(player.weapon);
+      : useGlbFpSidearm && player.weapon === 'pistol'
+        ? this.tacticalAssets!.sidearmMuzzle
+        : weaponMuzzle(player.weapon);
     this.flash.position.set(muzzle[0], muzzle[1], muzzle[2]);
     const flashActive = this.weapon.visible && pose.flash > 0;
     this.flash.visible = false;
     this.muzzleLight.position.set(muzzle[0] + 0.06, muzzle[1] + 0.10, muzzle[2] - 0.08);
     this.muzzleLight.target.position.set(muzzle[0] - 0.04, muzzle[1] - 0.16, muzzle[2] - 4.5);
     this.muzzleLight.intensity = flashActive ? pose.flash * 16.0 : 0;
-    scratchColor.setHex(flashActive ? 0xff9233 : 0x000000);
-    const bounceInt = flashActive ? pose.flash * 0.48 : 0;
+    scratchColor.setHex(0x000000);
     for (let m = 0; m < this.weaponFlashMats.length; m++) {
       const wMat = this.weaponFlashMats[m]!;
       wMat.emissive.copy(scratchColor);
-      wMat.emissiveIntensity = bounceInt;
+      wMat.emissiveIntensity = 0;
     }
     if (this.tacticalAssets) {
       const glbMats = this.tacticalAssets.flashMaterials;
@@ -707,7 +719,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
         if (!model) {
           model = this.createFallbackOperatorMesh(friendly);
         }
-        model.userData.poseCache = { x: NaN, y: NaN, z: NaN, yaw: NaN, crouch: false, angle: NaN } satisfies ActorPoseCache;
+        model.userData.poseCache = { x: NaN, y: NaN, z: NaN, yaw: NaN, crouch: false, angle: NaN, stride: 0 } satisfies ActorPoseCache;
         this.scene.add(model); this.actors.set(actor.id, model);
         this.rolesDirty = true;
       } else if (model.userData.friendly !== friendly) {
@@ -731,6 +743,13 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
       if (!scratchReaction.visible) continue;
       const angle = scratchReaction.fall - scratchReaction.flinch;
       const poseCache = model.userData.poseCache as ActorPoseCache;
+      const dxMove = Number.isFinite(poseCache.x) ? actor.position.x - poseCache.x : 0;
+      const dzMove = Number.isFinite(poseCache.z) ? actor.position.z - poseCache.z : 0;
+      const stepDist = Math.hypot(dxMove, dzMove);
+      const movingNow = stepDist > 0.002 || Math.hypot(actor.velocity?.x ?? 0, actor.velocity?.z ?? 0) > 0.25;
+      if (stepDist > 0.0005 && stepDist < 2.0) {
+        poseCache.stride = (poseCache.stride || 0) + stepDist * 4.2;
+      }
       if (
         poseCache.x !== actor.position.x ||
         poseCache.y !== actor.position.y ||
@@ -746,7 +765,11 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
         poseCache.crouch = actor.input.crouch;
         poseCache.angle = angle;
         model.position.set(actor.position.x, actor.position.y, -actor.position.z);
-        model.scale.set(1, actor.input.crouch ? 0.65 : 1, 1);
+        if (model.userData.isSculptedGlb && this.tacticalAssets) {
+          this.tacticalAssets.updateOperatorPose(model, actor.input.crouch, movingNow, poseCache.stride || 0);
+        } else {
+          model.scale.set(1, actor.input.crouch ? 0.65 : 1, 1);
+        }
         model.rotation.set(angle, -actor.yaw, 0, 'YXZ');
       }
     }
@@ -910,13 +933,23 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
       if (!upgraded) continue;
       upgraded.position.copy(existing.position);
       upgraded.rotation.copy(existing.rotation);
-      upgraded.scale.copy(existing.scale);
+      upgraded.scale.set(1, 1, 1);
       upgraded.visible = existing.visible;
-      upgraded.userData.poseCache = existing.userData.poseCache;
+      const prevCache = existing.userData.poseCache as ActorPoseCache | undefined;
+      if (prevCache) prevCache.x = NaN;
+      upgraded.userData.poseCache = prevCache ?? { x: NaN, y: NaN, z: NaN, yaw: NaN, crouch: false, angle: NaN, stride: 0 };
       this.scene.remove(existing);
       this.scene.add(upgraded);
       this.actors.set(id, upgraded);
     }
+  }
+  private upgradeBombToSculptedGlb() {
+    const sculpted = this.tacticalAssets?.createBeaconInstance();
+    if (!sculpted) return;
+    while (this.bomb.children.length > 0) {
+      this.bomb.remove(this.bomb.children[0]!);
+    }
+    this.bomb.add(sculpted);
   }
   reset() {
     this.artPresented = false; this.environmentPresented = false; this.pbrPresented = false; this.muzzleLight.intensity = 0; this.feedback.reset(); this.ballistics.reset();

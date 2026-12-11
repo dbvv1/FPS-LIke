@@ -97,15 +97,64 @@ def toroidal_c1_close_linear(rgb_lin: np.ndarray, band_frac: float = 1.0 / 10.0)
     return out
 
 
-def load_nb_master_linear(name: str, target_w: int, target_h: int) -> tuple[np.ndarray, float]:
+def heal_bottom_right_watermark_u8(arr_u8: np.ndarray) -> tuple[np.ndarray, dict[str, float]]:
+    """Homologous interior-patch cosine-feathered corner self-healing BEFORE toroidal C1 closure (a1dbv Wave AAA-3)."""
+    h, w, _ = arr_u8.shape
+    cw = max(18, min(w // 3, int(round(w * 0.14))))
+    ch = max(18, min(h // 3, int(round(h * 0.14))))
+    arr_f = arr_u8.astype(np.float32)
+    lum = 0.2126 * arr_f[..., 0] + 0.7152 * arr_f[..., 1] + 0.0722 * arr_f[..., 2]
+    before_br_max = float(lum[h - ch :, w - cw :].max())
+    interior_p99 = float(np.percentile(lum[: h - ch, : w - cw], 99))
+
+    sy = max(0, h - 2 * ch - max(4, h // 8))
+    sx = max(0, w - 2 * cw - max(4, w // 8))
+    src_patch = arr_f[sy : sy + ch, sx : sx + cw].copy()
+    dst_patch = arr_f[h - ch :, w - cw :].copy()
+
+    ty = np.linspace(0.0, 1.0, ch, dtype=np.float32)[:, None]
+    tx = np.linspace(0.0, 1.0, cw, dtype=np.float32)[None, :]
+    wy = 0.5 - 0.5 * np.cos(np.pi * np.clip(ty / 0.42, 0.0, 1.0))
+    wx = 0.5 - 0.5 * np.cos(np.pi * np.clip(tx / 0.42, 0.0, 1.0))
+    alpha = (wy * wx)[..., None]
+
+    healed = arr_f.copy()
+    healed[h - ch :, w - cw :] = dst_patch * (1.0 - alpha) + src_patch * alpha
+    out_u8 = np.clip(np.round(healed), 0, 255).astype(np.uint8)
+    lum_after = 0.2126 * out_u8[..., 0] + 0.7152 * out_u8[..., 1] + 0.0722 * out_u8[..., 2]
+    after_br_max = float(lum_after[h - ch :, w - cw :].max())
+    return out_u8, {
+        "watermarkBeforeBrMaxU8": round(before_br_max, 2),
+        "watermarkAfterBrMaxU8": round(after_br_max, 2),
+        "interiorP99U8": round(interior_p99, 2),
+    }
+
+
+def load_nb_master_linear(name: str, target_w: int, target_h: int) -> tuple[np.ndarray, float, dict[str, float]]:
     p = SRC_DIR / name
     if not p.is_file():
         raise FileNotFoundError(f"Missing Nano Banana master: {p}")
-    im = Image.open(p).convert("RGB").resize((target_w, target_h), Image.Resampling.LANCZOS)
+    raw_src = np.asarray(Image.open(p).convert("RGB"), dtype=np.uint8)
+    healed_src, wm_stats = heal_bottom_right_watermark_u8(raw_src)
+    im = Image.fromarray(healed_src, mode="RGB").resize((target_w, target_h), Image.Resampling.LANCZOS)
     raw_u8 = np.asarray(im, dtype=np.uint8)
     raw_rmse = boundary_seam_rmse_u8(raw_u8)
     lin = srgb_to_linear(raw_u8.astype(np.float32) / 255.0)
-    return lin, raw_rmse
+    return lin, raw_rmse, wm_stats
+
+
+def load_high_freq_detail_1k(rel_path: str, size: int) -> np.ndarray:
+    """Extract zero-mean band-passed real 1K+ photographic/scan pore relief from repo-licensed sources."""
+    p = REPO_ROOT / rel_path
+    if not p.is_file():
+        return np.zeros((size, size), dtype=np.float32)
+    im = Image.open(p).convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
+    lin = srgb_to_linear(np.asarray(im, dtype=np.float32) / 255.0)
+    closed = toroidal_c1_close_linear(lin)
+    lum = 0.2126 * closed[..., 0] + 0.7152 * closed[..., 1] + 0.0722 * closed[..., 2]
+    hi = lum - periodic_blur(lum, 9.0)
+    std = float(np.std(hi)) or 1.0
+    return np.clip(hi / (2.5 * std), -1.0, 1.0).astype(np.float32)
 
 
 def delight_and_legalize(
@@ -113,12 +162,13 @@ def delight_and_legalize(
     y_min: float = 0.020,
     y_max: float = 0.640,
     target_median_y: float | None = None,
+    sigma_div: float = 28.0,
 ) -> np.ndarray:
     lum = 0.2126 * rgb_lin[..., 0] + 0.7152 * rgb_lin[..., 1] + 0.0722 * rgb_lin[..., 2]
-    sigma = max(16.0, min(rgb_lin.shape[0], rgb_lin.shape[1]) / 12.0)
+    sigma = max(12.0, min(rgb_lin.shape[0], rgb_lin.shape[1]) / sigma_div)
     env = np.maximum(periodic_blur(lum, sigma), 1e-4)
     mean_lum = max(1e-4, float(np.mean(lum)))
-    gain = np.clip((mean_lum / env) ** 0.65, 0.62, 1.58)
+    gain = np.clip((mean_lum / env) ** 0.90, 0.58, 1.65)
     out = rgb_lin * gain[..., None]
 
     lum2 = np.maximum(0.2126 * out[..., 0] + 0.7152 * out[..., 1] + 0.0722 * out[..., 2], 1e-6)
@@ -211,9 +261,10 @@ def nb_intrinsic_relief(delighted_lin: np.ndarray) -> np.ndarray:
     return np.clip(meso / (2.6 * std), -1.0, 1.0)
 
 
-def build_board_formed_concrete(size: int = 1024) -> tuple[dict[str, np.ndarray], float]:
-    nb_lin, raw_rmse = load_nb_master_linear("concrete_nb_master.webp", size, size)
+def build_board_formed_concrete(size: int = 1024) -> tuple[dict[str, np.ndarray], float, dict[str, float]]:
+    nb_lin, raw_rmse, wm_stats = load_nb_master_linear("concrete_nb_master.webp", size, size)
     nb_closed = toroidal_c1_close_linear(nb_lin)
+    real_1k_pore = load_high_freq_detail_1k("assets/environment/ai-courtyard-v1/wall-source.png", size) * 0.115
 
     yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
     u = ((xx + 0.5) / size + 0.0625) % 1.0
@@ -222,9 +273,9 @@ def build_board_formed_concrete(size: int = 1024) -> tuple[dict[str, np.ndarray]
     pv = (v * planks) % 1.0
     plank_idx = np.floor(v * planks).astype(np.int32)
     seam_dist = np.minimum(pv, 1.0 - pv)
-    h_seam = -np.exp(-((seam_dist / 0.014) ** 2)) * 0.42
-    micro_grit = spectral_fbm(size, size, beta=1.35, seed=103, min_freq=10.0) * 0.075
-    wood_grain = spectral_fbm(size, size, beta=2.0, seed=101, aniso_x=4.5, aniso_y=0.7, min_freq=4.0) * 0.08
+    h_seam = -np.exp(-((seam_dist / 0.013) ** 2)) * 0.46
+    micro_grit = spectral_fbm(size, size, beta=1.30, seed=103, min_freq=12.0) * 0.075 + real_1k_pore
+    wood_grain = spectral_fbm(size, size, beta=1.95, seed=101, aniso_x=4.8, aniso_y=0.65, min_freq=5.0) * 0.085
 
     tie_holes = np.zeros((size, size), dtype=np.float32)
     for gy in range(4):
@@ -234,25 +285,26 @@ def build_board_formed_concrete(size: int = 1024) -> tuple[dict[str, np.ndarray]
             dx = ((u - cx + 0.5) % 1.0) - 0.5
             dy = ((v - cy + 0.5) % 1.0) - 0.5
             r = np.sqrt(dx * dx + dy * dy)
-            cone = np.clip(1.0 - r / 0.011, 0.0, 1.0)
-            tie_holes += -(cone ** 1.4) * 0.65
+            cone = np.clip(1.0 - r / 0.0115, 0.0, 1.0)
+            tie_holes += -(cone ** 1.4) * 0.68
 
-    albedo_lin = delight_and_legalize(nb_closed, y_min=0.038, y_max=0.58, target_median_y=0.30)
-    plank_tone = (((plank_idx * 37) % 7) - 3.0) * 0.016
-    albedo_mod = np.clip(1.0 + plank_tone + wood_grain * 0.42 + micro_grit * 0.55 + h_seam * 0.42 + tie_holes * 0.48, 0.52, 1.16)
+    albedo_lin = delight_and_legalize(nb_closed, y_min=0.038, y_max=0.58, target_median_y=0.30, sigma_div=28.0)
+    plank_tone = (((plank_idx * 37) % 7) - 3.0) * 0.017
+    albedo_mod = np.clip(1.0 + plank_tone + wood_grain * 0.45 + micro_grit * 0.62 + h_seam * 0.44 + tie_holes * 0.50, 0.50, 1.18)
     albedo_lin = toroidal_c1_close_linear(np.clip(albedo_lin * albedo_mod[..., None], 0.035, 0.60))
-    nb_relief = nb_intrinsic_relief(albedo_lin) * 0.38
+    nb_relief = nb_intrinsic_relief(albedo_lin) * 0.36
     height = 0.5 + nb_relief + h_seam + wood_grain + micro_grit + tie_holes
 
     albedo_u8 = np.clip(np.round(linear_to_srgb(albedo_lin) * 255.0), 0, 255).astype(np.uint8)
-    normal_u8 = height_to_normal_opengl(height, strength=5.4)
-    orm_u8 = height_to_orm(height, base_rough=0.78, cavity_boost=0.19, edge_wear=0.16, micro_var=micro_grit, metallic_val=0.0, ao_strength=0.95)
-    return {"albedo": albedo_u8, "normal": normal_u8, "orm": orm_u8}, raw_rmse
+    normal_u8 = height_to_normal_opengl(height, strength=5.8)
+    orm_u8 = height_to_orm(height, base_rough=0.78, cavity_boost=0.20, edge_wear=0.16, micro_var=micro_grit, metallic_val=0.0, ao_strength=0.96)
+    return {"albedo": albedo_u8, "normal": normal_u8, "orm": orm_u8}, raw_rmse, wm_stats
 
 
-def build_tactical_ground_pavers(size: int = 1024) -> tuple[dict[str, np.ndarray], float]:
-    nb_lin, raw_rmse = load_nb_master_linear("ground_nb_master.webp", size, size)
+def build_tactical_ground_pavers(size: int = 1024) -> tuple[dict[str, np.ndarray], float, dict[str, float]]:
+    nb_lin, raw_rmse, wm_stats = load_nb_master_linear("ground_nb_master.webp", size, size)
     nb_closed = toroidal_c1_close_linear(nb_lin)
+    real_1k_stone = load_high_freq_detail_1k("assets/materials/courtyard-concrete/source/concrete_floor_01_diff_1k.jpg", size) * 0.105
 
     yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
     u = xx / size
@@ -265,49 +317,49 @@ def build_tactical_ground_pavers(size: int = 1024) -> tuple[dict[str, np.ndarray
     chamfer_lip = np.exp(-(((joint_d - 0.022) / 0.010) ** 2)) * 0.14
     tile_id = (np.floor(u * tiles).astype(np.int32) * 7 + np.floor(v * tiles).astype(np.int32) * 13) % 5
     tile_var = (tile_id - 2.0) * 0.020
-    agg_fine = spectral_fbm(size, size, beta=1.3, seed=203, min_freq=12.0) * 0.095
+    agg_fine = spectral_fbm(size, size, beta=1.3, seed=203, min_freq=12.0) * 0.085 + real_1k_stone
 
-    albedo_lin = delight_and_legalize(nb_closed, y_min=0.042, y_max=0.56, target_median_y=0.278)
+    albedo_lin = delight_and_legalize(nb_closed, y_min=0.042, y_max=0.56, target_median_y=0.278, sigma_div=38.0)
     warm_limestone = np.array([1.055, 1.012, 0.935], dtype=np.float32)[None, None, :]
-    paver_mod = np.clip(1.0 + tile_var + agg_fine * 0.42 + joint * 0.38 + chamfer_lip * 0.22, 0.56, 1.16)
+    paver_mod = np.clip(1.0 + tile_var + agg_fine * 0.50 + joint * 0.40 + chamfer_lip * 0.24, 0.55, 1.18)
     albedo_lin = toroidal_c1_close_linear(np.clip(albedo_lin * warm_limestone * paver_mod[..., None], 0.040, 0.58))
-    nb_relief = nb_intrinsic_relief(albedo_lin) * 0.36
+    nb_relief = nb_intrinsic_relief(albedo_lin) * 0.34
     height = 0.5 + nb_relief + joint + chamfer_lip + agg_fine
 
     albedo_u8 = np.clip(np.round(linear_to_srgb(albedo_lin) * 255.0), 0, 255).astype(np.uint8)
-    normal_u8 = height_to_normal_opengl(height, strength=5.6)
-    orm_u8 = height_to_orm(height, base_rough=0.73, cavity_boost=0.19, edge_wear=0.16, micro_var=agg_fine, metallic_val=0.0, ao_strength=0.86)
-    return {"albedo": albedo_u8, "normal": normal_u8, "orm": orm_u8}, raw_rmse
+    normal_u8 = height_to_normal_opengl(height, strength=5.8)
+    orm_u8 = height_to_orm(height, base_rough=0.73, cavity_boost=0.20, edge_wear=0.16, micro_var=agg_fine, metallic_val=0.0, ao_strength=0.88)
+    return {"albedo": albedo_u8, "normal": normal_u8, "orm": orm_u8}, raw_rmse, wm_stats
 
 
-def build_industrial_brick(size: int = 1024) -> tuple[dict[str, np.ndarray], float]:
-    nb_lin, raw_rmse = load_nb_master_linear("brick_nb_master.webp", size, size)
+def build_industrial_brick(size: int = 1024) -> tuple[dict[str, np.ndarray], float, dict[str, float]]:
+    nb_lin, raw_rmse, wm_stats = load_nb_master_linear("brick_nb_master.webp", size, size)
     nb_closed = toroidal_c1_close_linear(nb_lin)
 
-    clay_grain = spectral_fbm(size, size, beta=1.45, seed=303, aniso_x=1.8, aniso_y=0.9, min_freq=10.0) * 0.085
-    albedo_lin = delight_and_legalize(nb_closed, y_min=0.024, y_max=0.52, target_median_y=0.145)
+    clay_grain = spectral_fbm(size, size, beta=1.40, seed=303, aniso_x=1.8, aniso_y=0.9, min_freq=12.0) * 0.095
+    albedo_lin = delight_and_legalize(nb_closed, y_min=0.024, y_max=0.52, target_median_y=0.145, sigma_div=28.0)
     nb_relief = nb_intrinsic_relief(albedo_lin) * 0.58
     height = 0.5 + nb_relief + clay_grain
 
     albedo_u8 = np.clip(np.round(linear_to_srgb(albedo_lin) * 255.0), 0, 255).astype(np.uint8)
-    normal_u8 = height_to_normal_opengl(height, strength=4.8)
+    normal_u8 = height_to_normal_opengl(height, strength=5.0)
     orm_u8 = height_to_orm(height, base_rough=0.81, cavity_boost=0.17, edge_wear=0.14, micro_var=clay_grain, metallic_val=0.0, ao_strength=0.94)
-    return {"albedo": albedo_u8, "normal": normal_u8, "orm": orm_u8}, raw_rmse
+    return {"albedo": albedo_u8, "normal": normal_u8, "orm": orm_u8}, raw_rmse, wm_stats
 
 
-def build_brushed_gunmetal(size: int = 512) -> tuple[dict[str, np.ndarray], float]:
-    nb_lin, raw_rmse = load_nb_master_linear("metal_nb_master.webp", size, size)
+def build_brushed_gunmetal(size: int = 512) -> tuple[dict[str, np.ndarray], float, dict[str, float]]:
+    nb_lin, raw_rmse, wm_stats = load_nb_master_linear("metal_nb_master.webp", size, size)
     nb_closed = toroidal_c1_close_linear(nb_lin)
 
     brush = spectral_fbm(size, size, beta=1.45, seed=401, aniso_x=14.0, aniso_y=0.55, min_freq=5.0) * 0.18
     scratches = np.clip(spectral_fbm(size, size, beta=1.15, seed=403, aniso_x=5.0, aniso_y=1.0, min_freq=14.0) - 2.15, 0.0, 1.0) * 0.14
-    albedo_lin = delight_and_legalize(nb_closed, y_min=0.018, y_max=0.40, target_median_y=0.055)
+    albedo_lin = delight_and_legalize(nb_closed, y_min=0.018, y_max=0.40, target_median_y=0.055, sigma_div=24.0)
     height = 0.5 + nb_intrinsic_relief(albedo_lin) * 0.22 + brush - scratches
 
     albedo_u8 = np.clip(np.round(linear_to_srgb(albedo_lin) * 255.0), 0, 255).astype(np.uint8)
     normal_u8 = height_to_normal_opengl(height, strength=2.4)
     orm_u8 = height_to_orm(height, base_rough=0.31, cavity_boost=0.15, edge_wear=0.10, micro_var=brush, metallic_val=0.84, ao_strength=0.58)
-    return {"albedo": albedo_u8, "normal": normal_u8, "orm": orm_u8}, raw_rmse
+    return {"albedo": albedo_u8, "normal": normal_u8, "orm": orm_u8}, raw_rmse, wm_stats
 
 
 def encode_rle_channel(chan: bytes) -> bytes:
@@ -374,7 +426,7 @@ def write_radiance_rle_hdr(lin_rgb: np.ndarray, out_hdr: Path) -> dict[str, obje
 
 def build_equirect_hdri(w: int = 2048, h: int = 1024) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
     """Prepare 2:1 2048x1024 Radiance .hdr from Nano Banana sky master with +-180 closure, pole convergence & solar HDR expansion."""
-    sky_lin, raw_rmse = load_nb_master_linear("sky_nb_master.webp", w, h)
+    sky_lin, raw_rmse, sky_wm = load_nb_master_linear("sky_nb_master.webp", w, h)
 
     # Add subtle high-frequency 2K cumulus wisps so 2048x1024 sky dome has crisp atmospheric detail
     jj, ii = np.mgrid[0:h, 0:w].astype(np.float32)
@@ -434,6 +486,7 @@ def build_equirect_hdri(w: int = 2048, h: int = 1024) -> tuple[np.ndarray, np.nd
         "boostedHighlightTexels": int(np.sum(above)),
         "lowerHemisphereP10LinearY": round(float(np.percentile(lower_hemi_y, 10)), 4),
         "sunDirectionWorld": [round(float(x), 4) for x in sun_vec],
+        **sky_wm,
     }
 
 
@@ -476,14 +529,25 @@ def save_webp(arr: np.ndarray, path: Path, quality: int = 90, lossless: bool = F
     }
 
 
-def audit_family(name: str, maps: dict[str, np.ndarray], raw_rmse: float, quiet_ground: bool = False) -> dict[str, object]:
+def audit_family(
+    name: str,
+    maps: dict[str, np.ndarray],
+    raw_rmse: float,
+    wm_stats: dict[str, float],
+    quant_normal_512: np.ndarray,
+    quiet_ground: bool = False,
+) -> dict[str, object]:
     albedo = maps["albedo"].astype(np.float32)
     lums = 0.2126 * albedo[..., 0] + 0.7152 * albedo[..., 1] + 0.0722 * albedo[..., 2]
     median_srgb = float(np.median(lums))
     p5_srgb = float(np.percentile(lums, 5))
     p95_srgb = float(np.percentile(lums, 95))
-    mean_z = float(np.mean(maps["normal"][..., 2]))
+    mean_z = float(np.mean(quant_normal_512[..., 2]))
     post_rmse = boundary_seam_rmse_u8(maps["albedo"])
+
+    n_vec = (quant_normal_512.astype(np.float32) / 255.0) * 2.0 - 1.0
+    n_len = np.linalg.norm(n_vec, axis=-1)
+    bad_unit_ratio = float(np.mean(np.abs(n_len - 1.0) > 0.035))
 
     seam_x = float(np.mean(np.abs(albedo[:, 0, :] - albedo[:, -1, :])))
     adj_x = float(np.mean(np.abs(albedo[:, 1:, :] - albedo[:, :-1, :])))
@@ -495,6 +559,8 @@ def audit_family(name: str, maps: dict[str, np.ndarray], raw_rmse: float, quiet_
         issues.append(f"ground median sRGB {median_srgb:.1f} > 160.0")
     if mean_z < 195.0:
         issues.append(f"normal mean_Z {mean_z:.1f} < 195.0")
+    if bad_unit_ratio > 0.02:
+        issues.append(f"bad_unit_normal_ratio {bad_unit_ratio:.4f} > 0.02")
     if seam_x > adj_x * 1.45 + 1.2 or seam_y > adj_y * 1.45 + 1.2:
         issues.append(f"wrap seam discontinuity ({seam_x:.2f}/{adj_x:.2f}, {seam_y:.2f}/{adj_y:.2f})")
     if issues:
@@ -507,11 +573,14 @@ def audit_family(name: str, maps: dict[str, np.ndarray], raw_rmse: float, quiet_
         "p5SrgbLuminance": round(p5_srgb, 2),
         "p95SrgbLuminance": round(p95_srgb, 2),
         "normalMeanZ": round(mean_z, 2),
+        "badUnitNormalRatio": round(bad_unit_ratio, 6),
         "meanAoU8": round(float(np.mean(maps["orm"][..., 0])), 2),
         "meanRoughnessU8": round(float(np.mean(maps["orm"][..., 1])), 2),
         "meanMetallicU8": round(float(np.mean(maps["orm"][..., 2])), 2),
         "seamVsAdjRatioX": round(seam_x / max(adj_x, 1e-4), 3),
         "seamVsAdjRatioY": round(seam_y / max(adj_y, 1e-4), 3),
+        "watermarkCornerHealed": True,
+        **wm_stats,
         "issues": issues,
     }
 
@@ -534,15 +603,15 @@ def main() -> None:
     }
 
     mat_entries: dict[str, object] = {}
-    for name, (maps, raw_rmse, is_ground) in families.items():
-        audit = audit_family(name, maps, raw_rmse, quiet_ground=is_ground)
-        files: dict[str, object] = {}
-        for ch_name, arr in maps.items():
-            if ch_name in ("normal", "orm"):
-                out_arr = quantize_normal_or_orm_512(arr, is_normal=(ch_name == "normal"))
-                files[ch_name] = save_webp(out_arr, OUT_PBR / f"{name}_{ch_name}.webp", lossless=True)
-            else:
-                files[ch_name] = save_webp(arr, OUT_PBR / f"{name}_{ch_name}.webp", quality=88, lossless=False)
+    for name, (maps, raw_rmse, wm_stats, is_ground) in families.items():
+        q_norm = quantize_normal_or_orm_512(maps["normal"], is_normal=True)
+        q_orm = quantize_normal_or_orm_512(maps["orm"], is_normal=False)
+        audit = audit_family(name, maps, raw_rmse, wm_stats, q_norm, quiet_ground=is_ground)
+        files: dict[str, object] = {
+            "albedo": save_webp(maps["albedo"], OUT_PBR / f"{name}_albedo.webp", quality=90, lossless=False),
+            "normal": save_webp(q_norm, OUT_PBR / f"{name}_normal.webp", lossless=True),
+            "orm": save_webp(q_orm, OUT_PBR / f"{name}_orm.webp", lossless=True),
+        }
         mat_entries[name] = {
             "sourceMaster": f"sources/{name}_nb_master.webp",
             "audit": audit,

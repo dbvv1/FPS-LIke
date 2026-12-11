@@ -499,27 +499,29 @@ function createMuzzleBurstMaterial(axialJet: boolean): THREE.ShaderMaterial {
         if (r > 0.98) discard;
         float ang = atan(p.y, p.x) + uSeed;
 
-        // Bold volumetric 6-fin supersonic muzzle-brake starburst with plasma turbulence + wide Mach disk + detached hot embers
-        float lobe6 = pow(abs(cos(ang * 3.0)), 5.0)
-                    * (0.78 + 0.34 * sin(r * 18.0 - ang * 6.0 + uSeed * 3.0))
-                    * exp(-r * 1.95) * smoothstep(0.02, 0.14, r);
-        float diag6 = pow(abs(sin(ang * 3.0 + 0.52)), 7.5) * exp(-r * 2.65) * 0.82;
-        float core = exp(-r * 7.2);
-        float corona = exp(-r * 3.6) * 0.48;
+        // Razor-sharp 6-fin supersonic muzzle-brake starburst (deep dark valleys between all 6 fins, zero circular blob!)
+        float finShape = pow(abs(cos(ang * 3.0)), 22.0);
+        float finSpine = pow(abs(cos(ang * 3.0)), 64.0);
+        float lobe6 = finShape
+                    * (0.88 + 0.24 * sin(r * 15.0 - uSeed * 3.0))
+                    * exp(-r * 1.22) * smoothstep(0.015, 0.10, r);
+        float spine6 = finSpine * exp(-r * 1.05) * smoothstep(0.01, 0.08, r);
+        float core = exp(-r * 16.5);
+        float corona = exp(-r * 7.5) * 0.04;
 
         float sector = floor((ang + 3.14159) / 0.15708);
         float spRand = hash12(vec2(sector, floor(uSeed * 10.0)));
-        float sparkPos = 0.34 + spRand * 0.52;
-        float spark = step(0.54, spRand) * exp(-abs(r - sparkPos) * 28.0) * pow(abs(cos(ang * 14.0)), 14.0) * 1.45;
+        float sparkPos = 0.36 + spRand * 0.54;
+        float spark = step(0.52, spRand) * exp(-abs(r - sparkPos) * 32.0) * finShape * 1.85;
 
-        float edgeFade = 1.0 - smoothstep(0.72, 0.98, r);
-        float mask = (core * 1.85 + lobe6 * 1.65 + diag6 * 1.15 + corona + spark) * edgeFade * uFlash;
+        float edgeFade = 1.0 - smoothstep(0.80, 0.99, r);
+        float mask = (core * 2.1 + lobe6 * 2.15 + spine6 * 1.45 + corona + spark) * edgeFade * uFlash;
         if (mask < 0.010) discard;
 
-        vec3 col = vec3(7.2, 6.0, 4.2) * core
-                 + vec3(5.2, 2.25, 0.38) * (lobe6 * 1.65 + diag6 * 1.15)
-                 + vec3(2.8, 0.92, 0.14) * corona
-                 + vec3(5.5, 3.4, 1.2) * spark;
+        vec3 col = vec3(8.5, 7.2, 5.2) * (core + spine6 * 0.85)
+                 + vec3(5.8, 2.35, 0.36) * (lobe6 * 2.15)
+                 + vec3(2.4, 0.85, 0.12) * corona
+                 + vec3(6.4, 4.0, 1.4) * spark;
         gl_FragColor = vec4(col * uFlash, clamp(mask, 0.0, 1.0));
       }
     `,
@@ -560,17 +562,17 @@ export class BallisticVfx {
     this.muzzleRadialMat = createMuzzleBurstMaterial(false);
     this.muzzleJetMat = createMuzzleBurstMaterial(true);
 
-    const radialGeo = new THREE.PlaneGeometry(0.64, 0.64);
+    const radialGeo = new THREE.PlaneGeometry(0.88, 0.88);
     const radialDisc = new THREE.Mesh(radialGeo, this.muzzleRadialMat);
-    radialDisc.position.set(-0.012, 0.008, -0.028);
-    radialDisc.rotation.y = 0.22;
+    radialDisc.position.set(-0.014, 0.010, -0.058);
+    radialDisc.rotation.set(-0.06, 0.15, 0);
     radialDisc.renderOrder = 12;
     radialDisc.userData.noShadow = true;
 
-    const jetGeo = new THREE.PlaneGeometry(0.38, 0.22);
+    const jetGeo = new THREE.PlaneGeometry(0.54, 0.24);
     // Shift plane so U=0 starts at flash hider exit (z=0) and U=1 shoots forward along -Z
     jetGeo.rotateY(Math.PI * 0.5);
-    jetGeo.translate(0, 0, -0.18);
+    jetGeo.translate(0, 0, -0.26);
     const jetA = new THREE.Mesh(jetGeo, this.muzzleJetMat);
     const jetB = new THREE.Mesh(jetGeo, this.muzzleJetMat);
     jetA.rotation.z = Math.PI * 0.22;
@@ -580,10 +582,10 @@ export class BallisticVfx {
     jetA.userData.noShadow = true;
     jetB.userData.noShadow = true;
 
-    const radialInnerGeo = new THREE.PlaneGeometry(0.46, 0.46);
+    const radialInnerGeo = new THREE.PlaneGeometry(0.62, 0.62);
     const radialInner = new THREE.Mesh(radialInnerGeo, this.muzzleRadialMat);
-    radialInner.rotation.z = Math.PI / 6;
-    radialInner.position.set(-0.012, 0.008, -0.045);
+    radialInner.rotation.set(-0.06, 0.15, 0); // Phase-locked with radialDisc so 6 fins stay razor-sharp in 3D parallax!
+    radialInner.position.set(-0.014, 0.010, -0.096);
     radialInner.renderOrder = 12;
     radialInner.userData.noShadow = true;
 

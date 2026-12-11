@@ -14,13 +14,13 @@ const fpRx24GlbURL = new URL(
 function operatorEnvIntensity(m: THREE.MeshStandardMaterial): number {
   switch (m.name) {
     case 'OperatorMatteBDU':
-      return 0.32;
+      return 0.62;
     case 'OperatorCarrierAndHelmet':
-      return 0.68;
+      return 0.82;
     case 'OperatorVisorAndWeapon':
-      return 1.95;
+      return 2.65;
     default:
-      return m.metalness > 0.5 ? 1.85 : 0.45;
+      return m.metalness > 0.5 ? 2.15 : 0.62;
   }
 }
 /**
@@ -71,28 +71,28 @@ export function createHoloSightReticleMesh(
         float glassAlpha = mix(0.03, 0.34, rimCoat * rimCoat) * frameMask;
 
         // 68-MOA ring (r = 0.58), 4 cardinal stadia ticks, and bold 1-MOA center aiming dot with wide clear gap
-        float wRing = max(0.032, px * 0.82);
-        float wTick = max(0.028, px * 0.82);
-        float wDot = max(0.105, px * 1.75);
+        float wRing = max(0.042, px * 1.10);
+        float wTick = max(0.035, px * 1.00);
+        float wDot = max(0.118, px * 1.95);
         float sdRing = abs(r - 0.58) - wRing;
         float sdDot = r - wDot;
-        float sdTickH = sdBox(vec2(abs(pa.x) - 0.65, pa.y), vec2(0.15, wTick));
-        float sdTickV = sdBox(vec2(pa.x, abs(pa.y) - 0.65), vec2(wTick, 0.15));
+        float sdTickH = sdBox(vec2(abs(pa.x) - 0.65, pa.y), vec2(0.16, wTick));
+        float sdTickV = sdBox(vec2(pa.x, abs(pa.y) - 0.65), vec2(wTick, 0.16));
         float sd = min(min(sdRing, sdDot), min(sdTickH, sdTickV));
 
         float stroke = (1.0 - smoothstep(-px, px, sd)) * frameMask;
-        // Dark optical contrast halo within 2.5px of the strokes keeps the HDR crimson vivid over bright smoke
-        float halo = (1.0 - smoothstep(px, 2.5 * px, sd)) * frameMask;
+        // Dark optical contrast halo within 2.8px of the strokes keeps the HDR crimson vivid over sunlit walls & smoke
+        float halo = (1.0 - smoothstep(px, 2.8 * px, sd)) * frameMask;
 
         vec3 outCol = glassCol;
         float outAlpha = glassAlpha;
-        float haloA = 0.42 * halo;
+        float haloA = 0.50 * halo;
         float a1 = haloA + outAlpha * (1.0 - haloA);
-        outCol = (outCol * outAlpha * (1.0 - haloA) + vec3(8.0, 14.0, 18.0) / 255.0 * haloA) / max(a1, 1e-4);
+        outCol = (outCol * outAlpha * (1.0 - haloA) + vec3(6.0, 12.0, 16.0) / 255.0 * haloA) / max(a1, 1e-4);
         outAlpha = a1;
-        float strokeA = stroke * 0.995;
+        float strokeA = stroke * 0.998;
         float a2 = strokeA + outAlpha * (1.0 - strokeA);
-        vec3 crimson = vec3(8.5, 0.08, 0.12);
+        vec3 crimson = vec3(12.5, 0.14, 0.18);
         outCol = (outCol * outAlpha * (1.0 - strokeA) + crimson * strokeA) / max(a2, 1e-4);
         gl_FragColor = vec4(outCol, clamp(a2, 0.0, 0.998));
       }
@@ -112,6 +112,8 @@ export type TacticalGlbInfo = {
   operatorTriangles: number;
   fpRifleLoaded: boolean;
   fpRifleTriangles: number;
+  fpSidearmLoaded: boolean;
+  beaconLoaded: boolean;
 };
 
 export class TacticalGlbAssets {
@@ -119,6 +121,8 @@ export class TacticalGlbAssets {
   private state: TacticalGlbInfo['state'] = 'idle';
   private friendlyTemplate: THREE.Group | null = null;
   private enemyTemplate: THREE.Group | null = null;
+  private friendlyCrouchTemplate: THREE.Group | null = null;
+  private enemyCrouchTemplate: THREE.Group | null = null;
   private operatorTriangles = 0;
 
   private fpRigRoot: THREE.Group | null = null;
@@ -132,6 +136,16 @@ export class TacticalGlbAssets {
   private fpMuzzle: [number, number, number] = [-0.0875, 0.0985, -0.9173];
   private fpRifleTriangles = 0;
   private fpFlashMaterials: THREE.MeshStandardMaterial[] = [];
+
+  private fpSidearmRoot: THREE.Group | null = null;
+  private fpSidearmSlide: THREE.Object3D | null = null;
+  private fpSidearmSlideRest = new THREE.Vector3();
+  private fpSidearmMag: THREE.Object3D | null = null;
+  private fpSidearmMagRest = new THREE.Vector3();
+  private fpSidearmSupport: THREE.Object3D | null = null;
+  private fpSidearmSupportRest = new THREE.Vector3();
+  private fpSidearmMuzzle: [number, number, number] = [0.0, 0.022, -0.385];
+  private beaconTemplate: THREE.Group | null = null;
 
   private ownedGeometries = new Set<THREE.BufferGeometry>();
   private ownedMaterials = new Set<THREE.Material>();
@@ -149,8 +163,20 @@ export class TacticalGlbAssets {
     return this.fpRigRoot !== null;
   }
 
+  get fpSidearmReady(): boolean {
+    return this.fpSidearmRoot !== null;
+  }
+
+  get beaconReady(): boolean {
+    return this.beaconTemplate !== null;
+  }
+
   get muzzle(): readonly [number, number, number] {
     return this.fpMuzzle;
+  }
+
+  get sidearmMuzzle(): readonly [number, number, number] {
+    return this.fpSidearmMuzzle;
   }
 
   get flashMaterials(): readonly THREE.MeshStandardMaterial[] {
@@ -164,6 +190,8 @@ export class TacticalGlbAssets {
       operatorTriangles: this.operatorTriangles,
       fpRifleLoaded: this.fpRifleReady,
       fpRifleTriangles: this.fpRifleTriangles,
+      fpSidearmLoaded: this.fpSidearmReady,
+      beaconLoaded: this.beaconReady,
     };
   }
 
@@ -171,6 +199,7 @@ export class TacticalGlbAssets {
     fpParent: THREE.Group,
     maxAnisotropy: number,
     onReady?: () => void,
+    fpSidearmParent?: THREE.Group,
   ): Promise<void> {
     if (this.disposed || this.state !== 'idle') return;
     if (typeof window === 'undefined' || typeof fetch !== 'function') {
@@ -195,39 +224,39 @@ export class TacticalGlbAssets {
       this.trackSceneResources(opGltf.scene, aniso, false);
       this.trackSceneResources(fpGltf.scene, aniso, true);
 
-      // 1. Extract sculpted Friendly & Enemy Tactical Operator templates
+      // 1. Extract sculpted Friendly & Enemy Tactical Operator templates (standing + true bent-knee crouch)
       const friendlyNode = opGltf.scene.getObjectByName('OperatorFriendly');
       const enemyNode = opGltf.scene.getObjectByName('OperatorEnemy');
+      const friendlyCrouchNode = opGltf.scene.getObjectByName('OperatorFriendlyCrouch');
+      const enemyCrouchNode = opGltf.scene.getObjectByName('OperatorEnemyCrouch');
       if (friendlyNode && enemyNode) {
         this.friendlyTemplate = friendlyNode as THREE.Group;
         this.enemyTemplate = enemyNode as THREE.Group;
+        this.friendlyCrouchTemplate = (friendlyCrouchNode as THREE.Group | undefined) ?? null;
+        this.enemyCrouchTemplate = (enemyCrouchNode as THREE.Group | undefined) ?? null;
         let tris = 0;
-        this.friendlyTemplate.traverse(obj => {
-          if (obj instanceof THREE.Mesh) {
-            const g = obj.geometry;
-            tris += g.index ? g.index.count / 3 : (g.getAttribute('position')?.count ?? 0) / 3;
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            for (const m of mats) {
-              if (m instanceof THREE.MeshStandardMaterial) {
-                m.userData.standardDepthSafe = true;
-                m.envMapIntensity = operatorEnvIntensity(m);
-                m.needsUpdate = true;
+        const prepOpGroup = (grp: THREE.Object3D | null, countTris: boolean) => {
+          grp?.traverse(obj => {
+            if (obj instanceof THREE.Mesh) {
+              const g = obj.geometry;
+              if (countTris) {
+                tris += g.index ? g.index.count / 3 : (g.getAttribute('position')?.count ?? 0) / 3;
+              }
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              for (const m of mats) {
+                if (m instanceof THREE.MeshStandardMaterial) {
+                  m.userData.standardDepthSafe = true;
+                  m.envMapIntensity = operatorEnvIntensity(m);
+                  m.needsUpdate = true;
+                }
               }
             }
-          }
-        });
-        this.enemyTemplate.traverse(obj => {
-          if (obj instanceof THREE.Mesh) {
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            for (const m of mats) {
-              if (m instanceof THREE.MeshStandardMaterial) {
-                m.userData.standardDepthSafe = true;
-                m.envMapIntensity = operatorEnvIntensity(m);
-                m.needsUpdate = true;
-              }
-            }
-          }
-        });
+          });
+        };
+        prepOpGroup(this.friendlyTemplate, true);
+        prepOpGroup(this.enemyTemplate, false);
+        prepOpGroup(this.friendlyCrouchTemplate, false);
+        prepOpGroup(this.enemyCrouchTemplate, false);
         this.operatorTriangles = Math.round(tris);
       }
 
@@ -235,24 +264,30 @@ export class TacticalGlbAssets {
       const rigRoot = (fpGltf.scene.getObjectByName('rx24-aaa-root') ?? fpGltf.scene) as THREE.Group;
       rigRoot.userData.lightingCue = true;
       let fpTris = 0;
-      rigRoot.traverse(obj => {
-        obj.userData.noShadow = true;
-        if (obj instanceof THREE.Mesh) {
-          const g = obj.geometry;
-          fpTris += g.index ? g.index.count / 3 : (g.getAttribute('position')?.count ?? 0) / 3;
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const m of mats) {
-            if (m instanceof THREE.MeshStandardMaterial) {
-              const isMetalOrAnodized = m.name.startsWith('RX24_');
-              m.envMapIntensity = isMetalOrAnodized ? 2.4 : 0.5;
-              if (isMetalOrAnodized) {
-                this.fpFlashMaterials.push(m);
+      const prepCueMaterials = (rootObj: THREE.Object3D, countTris: boolean) => {
+        rootObj.traverse(obj => {
+          obj.userData.noShadow = true;
+          if (obj instanceof THREE.Mesh) {
+            const g = obj.geometry;
+            if (countTris) {
+              fpTris += g.index ? g.index.count / 3 : (g.getAttribute('position')?.count ?? 0) / 3;
+            }
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const m of mats) {
+              if (m instanceof THREE.MeshStandardMaterial) {
+                const isMetalOrAnodized = m.name.startsWith('RX24_');
+                const isGlove = m.name === 'TacticalGlovePBR';
+                m.envMapIntensity = isMetalOrAnodized ? 2.45 : isGlove ? 1.35 : 0.90;
+                if (isMetalOrAnodized && !this.fpFlashMaterials.includes(m)) {
+                  this.fpFlashMaterials.push(m);
+                }
+                m.needsUpdate = true;
               }
-              m.needsUpdate = true;
             }
           }
-        }
-      });
+        });
+      };
+      prepCueMaterials(rigRoot, true);
       this.fpRifleTriangles = Math.round(fpTris);
 
       const mag = rigRoot.getObjectByName('rx24-magazine');
@@ -291,6 +326,40 @@ export class TacticalGlbAssets {
 
       fpParent.add(rigRoot);
       this.fpRigRoot = rigRoot;
+
+      // 3. Optional sculpted 1P P9 Tactical Sidearm & Armored Relay Beacon (eliminating AT-01/AT-02 boxes)
+      const p9Node = fpGltf.scene.getObjectByName('p9-aaa-root') as THREE.Group | undefined;
+      if (p9Node && fpSidearmParent) {
+        p9Node.userData.lightingCue = true;
+        prepCueMaterials(p9Node, false);
+        this.fpSidearmSlide = p9Node.getObjectByName('p9-slide') ?? null;
+        if (this.fpSidearmSlide) this.fpSidearmSlideRest.copy(this.fpSidearmSlide.position);
+        this.fpSidearmMag = p9Node.getObjectByName('p9-magazine') ?? null;
+        if (this.fpSidearmMag) this.fpSidearmMagRest.copy(this.fpSidearmMag.position);
+        this.fpSidearmSupport = p9Node.getObjectByName('p9-support-arm') ?? null;
+        if (this.fpSidearmSupport) this.fpSidearmSupportRest.copy(this.fpSidearmSupport.position);
+        const p9Muz = p9Node.getObjectByName('p9-muzzle');
+        if (p9Muz) this.fpSidearmMuzzle = [p9Muz.position.x, p9Muz.position.y, p9Muz.position.z];
+        fpSidearmParent.add(p9Node);
+        this.fpSidearmRoot = p9Node;
+      }
+
+      const beaconNode = fpGltf.scene.getObjectByName('relay-beacon-root') as THREE.Group | undefined;
+      if (beaconNode) {
+        beaconNode.traverse(obj => {
+          if (obj instanceof THREE.Mesh) {
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const m of mats) {
+              if (m instanceof THREE.MeshStandardMaterial) {
+                m.userData.standardDepthSafe = true;
+                m.envMapIntensity = 1.4;
+              }
+            }
+          }
+        });
+        this.beaconTemplate = beaconNode;
+      }
+
       this.state = 'ready';
       onReady?.();
     } catch {
@@ -298,13 +367,85 @@ export class TacticalGlbAssets {
     }
   }
 
-  /** Instantiates a zero-duplication shared-geometry sculpted Tactical Operator Group. */
+  /** Instantiates a zero-duplication shared-geometry sculpted Tactical Operator Group (standing + true bent-knee crouch). */
   createOperatorInstance(friendly: boolean): THREE.Group | null {
     const tpl = friendly ? this.friendlyTemplate : this.enemyTemplate;
+    const crouchTpl = friendly ? this.friendlyCrouchTemplate : this.enemyCrouchTemplate;
     if (!tpl) return null;
     const group = new THREE.Group();
     group.rotation.order = 'YXZ';
+
+    const standGroup = new THREE.Group();
+    let leftLeg: THREE.Mesh | null = null;
+    let rightLeg: THREE.Mesh | null = null;
     tpl.traverse(node => {
+      if (node instanceof THREE.Mesh) {
+        const clone = new THREE.Mesh(node.geometry, node.material);
+        clone.castShadow = true;
+        clone.receiveShadow = true;
+        clone.position.copy(node.position);
+        clone.quaternion.copy(node.quaternion);
+        clone.scale.copy(node.scale);
+        const role = node.userData?.role;
+        if (role === 'left-leg') leftLeg = clone;
+        else if (role === 'right-leg') rightLeg = clone;
+        standGroup.add(clone);
+      }
+    });
+    group.add(standGroup);
+
+    let crouchGroup: THREE.Group | null = null;
+    if (crouchTpl) {
+      crouchGroup = new THREE.Group();
+      crouchGroup.visible = false;
+      crouchTpl.traverse(node => {
+        if (node instanceof THREE.Mesh) {
+          const clone = new THREE.Mesh(node.geometry, node.material);
+          clone.castShadow = true;
+          clone.receiveShadow = true;
+          clone.position.copy(node.position);
+          clone.quaternion.copy(node.quaternion);
+          clone.scale.copy(node.scale);
+          crouchGroup!.add(clone);
+        }
+      });
+      group.add(crouchGroup);
+    }
+
+    group.userData.friendly = friendly;
+    group.userData.isSculptedGlb = true;
+    group.userData.standGroup = standGroup;
+    group.userData.crouchGroup = crouchGroup;
+    group.userData.leftLeg = leftLeg;
+    group.userData.rightLeg = rightLeg;
+    return group;
+  }
+
+  /** Zero-allocation stance & bipedal stride articulation (eliminates scale.y=0.65 accordion squash & sliding statues). */
+  updateOperatorPose(model: THREE.Object3D, crouch: boolean, moving: boolean, stridePhase: number): void {
+    const standGroup = model.userData.standGroup as THREE.Group | undefined;
+    const crouchGroup = model.userData.crouchGroup as THREE.Group | null | undefined;
+    const leftLeg = model.userData.leftLeg as THREE.Mesh | null | undefined;
+    const rightLeg = model.userData.rightLeg as THREE.Mesh | null | undefined;
+    if (standGroup && crouchGroup) {
+      standGroup.visible = !crouch;
+      crouchGroup.visible = crouch;
+      model.scale.set(1, 1, 1);
+    } else {
+      model.scale.set(1, crouch ? 0.65 : 1, 1);
+    }
+    if (leftLeg && rightLeg) {
+      const swing = !crouch && moving ? Math.sin(stridePhase) * 0.44 : 0;
+      leftLeg.rotation.x = swing;
+      rightLeg.rotation.x = -swing;
+    }
+  }
+
+  /** Instantiates a shared-geometry sculpted Relay Transponder Beacon to replace the 2-box bomb. */
+  createBeaconInstance(): THREE.Group | null {
+    if (!this.beaconTemplate) return null;
+    const group = new THREE.Group();
+    this.beaconTemplate.traverse(node => {
       if (node instanceof THREE.Mesh) {
         const clone = new THREE.Mesh(node.geometry, node.material);
         clone.castShadow = true;
@@ -315,46 +456,74 @@ export class TacticalGlbAssets {
         group.add(clone);
       }
     });
-    group.userData.friendly = friendly;
-    group.userData.isSculptedGlb = true;
     return group;
   }
 
-  /** Zero-allocation per-frame reload & bolt kinematics for the sculpted 1P RX-24 rig. */
+  /** Zero-allocation 4-stage angular tactical reload & live-fire bolt blowback for the 1P RX-24 rig. */
   updateFpRiflePose(pose: WeaponPoseState, visible: boolean): void {
     if (!this.fpRigRoot) return;
     this.fpRigRoot.visible = visible;
     if (!visible) return;
-    // Counteract legacy procedural box-rifle lift/roll so sculpted receiver, EXPS3 & magwell frame cleanly during reload
+    // Angular inspection cant + magazine seat slap + live-fire recoil counter-pitch
     this.fpRigRoot.position.set(
-      pose.lower * 0.065,
-      -pose.lower * 0.065,
-      pose.lower * 0.145,
+      pose.lower * 0.058 - pose.seatImpulse * 0.006,
+      -pose.lower * 0.052 + pose.seatImpulse * 0.018,
+      pose.lower * 0.138,
     );
     this.fpRigRoot.rotation.set(
-      pose.lower * 0.05,
-      pose.lower * 0.12,
-      pose.lower * 0.14,
+      pose.lower * 0.11 + pose.seatImpulse * 0.065 - pose.kick * 0.035,
+      pose.lower * 0.16,
+      pose.lower * 0.26 - pose.seatImpulse * 0.05,
     );
     if (this.fpMagNode) {
       this.fpMagNode.position.set(
-        this.fpMagRest.x,
-        this.fpMagRest.y - pose.magazine * 0.095,
-        this.fpMagRest.z,
+        this.fpMagRest.x - pose.magazine * 0.028,
+        this.fpMagRest.y - pose.magazine * 0.125 + pose.seatImpulse * 0.010,
+        this.fpMagRest.z + pose.magazine * 0.024,
       );
+      this.fpMagNode.rotation.set(pose.magazine * 0.30, 0, -pose.magazine * 0.14);
     }
     if (this.fpBoltNode) {
+      const boltPull = Math.max(pose.bolt * 0.064, pose.kick * 0.042);
       this.fpBoltNode.position.set(
         this.fpBoltRest.x,
         this.fpBoltRest.y,
-        this.fpBoltRest.z + pose.bolt * 0.055,
+        this.fpBoltRest.z + boltPull,
       );
     }
     if (this.fpSupportNode) {
       this.fpSupportNode.position.set(
-        this.fpSupportRest.x + pose.grasp * this.fpSupportGripOffset[0],
-        this.fpSupportRest.y + pose.grasp * this.fpSupportGripOffset[1] - pose.magazine * 0.095,
-        this.fpSupportRest.z + pose.grasp * this.fpSupportGripOffset[2],
+        this.fpSupportRest.x + pose.grasp * this.fpSupportGripOffset[0] - pose.magazine * 0.028,
+        this.fpSupportRest.y + pose.grasp * this.fpSupportGripOffset[1] - pose.magazine * 0.125 + pose.seatImpulse * 0.010,
+        this.fpSupportRest.z + pose.grasp * this.fpSupportGripOffset[2] + pose.magazine * 0.024,
+      );
+      this.fpSupportNode.rotation.set(pose.magazine * 0.22, 0, -pose.grasp * 0.08);
+    }
+  }
+
+  /** Zero-allocation 4-stage reload & reciprocating slide blowback for the sculpted 1P P9 sidearm. */
+  updateFpSidearmPose(pose: WeaponPoseState, visible: boolean): void {
+    if (!this.fpSidearmRoot) return;
+    this.fpSidearmRoot.visible = visible;
+    if (!visible) return;
+    this.fpSidearmRoot.position.set(pose.lower * 0.04, -pose.lower * 0.05 + pose.seatImpulse * 0.014, pose.lower * 0.10);
+    this.fpSidearmRoot.rotation.set(pose.lower * 0.12 - pose.kick * 0.06, pose.lower * 0.15, pose.lower * 0.24);
+    if (this.fpSidearmSlide) {
+      const slideBack = Math.max(pose.bolt * 0.038, pose.kick * 0.034);
+      this.fpSidearmSlide.position.set(this.fpSidearmSlideRest.x, this.fpSidearmSlideRest.y, this.fpSidearmSlideRest.z + slideBack);
+    }
+    if (this.fpSidearmMag) {
+      this.fpSidearmMag.position.set(
+        this.fpSidearmMagRest.x - pose.magazine * 0.018,
+        this.fpSidearmMagRest.y - pose.magazine * 0.115,
+        this.fpSidearmMagRest.z + pose.magazine * 0.032,
+      );
+    }
+    if (this.fpSidearmSupport) {
+      this.fpSidearmSupport.position.set(
+        this.fpSidearmSupportRest.x - pose.grasp * 0.018 - pose.magazine * 0.018,
+        this.fpSidearmSupportRest.y - pose.grasp * 0.035 - pose.magazine * 0.115,
+        this.fpSidearmSupportRest.z + pose.grasp * 0.025 + pose.magazine * 0.032,
       );
     }
   }
@@ -403,8 +572,13 @@ export class TacticalGlbAssets {
     this.state = 'disposed';
     this.fpRigRoot?.removeFromParent();
     this.fpRigRoot = null;
+    this.fpSidearmRoot?.removeFromParent();
+    this.fpSidearmRoot = null;
     this.friendlyTemplate = null;
     this.enemyTemplate = null;
+    this.friendlyCrouchTemplate = null;
+    this.enemyCrouchTemplate = null;
+    this.beaconTemplate = null;
     this.fpFlashMaterials.length = 0;
     for (const g of this.ownedGeometries) g.dispose();
     for (const m of this.ownedMaterials) m.dispose();

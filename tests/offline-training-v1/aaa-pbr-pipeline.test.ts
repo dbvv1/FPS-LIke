@@ -12,6 +12,9 @@ import { createHoloSightReticleMesh } from '../../src/candidates/offline-trainin
 import { buildTacticalOperatorGeometry } from '../../src/candidates/offline-training-v1/render/target.js';
 import { weaponParts } from '../../src/candidates/offline-training-v1/render/weapon.js';
 import { BallisticVfx, MAX_SHELLS } from '../../src/candidates/offline-training-v1/render/ballistics.js';
+import { Soundscape } from '../../src/candidates/offline-training-v1/render/audio.js';
+import { Game } from '../../src/candidates/offline-training-v1/sim/game.js';
+import { squadSpecs } from '../../src/candidates/offline-training-v1/session/squads.js';
 
 const manifestURL = new URL('../../assets/environment/pbr-courtyard-v2/manifest.json', import.meta.url);
 const skyHdrURL = new URL('../../assets/environment/pbr-courtyard-v2/sky_equirect.hdr', import.meta.url);
@@ -29,6 +32,8 @@ test('Nano Banana PBR manifest obeys a1dbv Wave AAA-1 packed ORM bounds and seam
         p5SrgbLuminance: number;
         p95SrgbLuminance: number;
         normalMeanZ: number;
+        badUnitNormalRatio?: number;
+        watermarkCornerHealed?: boolean;
         meanAoU8: number;
         meanRoughnessU8: number;
         meanMetallicU8: number;
@@ -59,6 +64,8 @@ test('Nano Banana PBR manifest obeys a1dbv Wave AAA-1 packed ORM bounds and seam
     const audit = mat.audit;
     assert.ok(audit.p5SrgbLuminance >= 45 && audit.p95SrgbLuminance <= 215, `${key} delighted albedo must stay out of pure black/white clipping`);
     assert.ok(audit.normalMeanZ >= 240, `${key} OpenGL normal map Z mean must stay > 240 (got ${audit.normalMeanZ})`);
+    assert.equal(audit.badUnitNormalRatio, 0, `${key} VP8L lossless normal map must keep badUnitNormalRatio === 0`);
+    assert.equal(audit.watermarkCornerHealed, true, `${key} Nano Banana master must self-heal bottom-right corner watermark prior to C1 closure`);
     assert.ok(audit.meanAoU8 >= 150, `${key} packed ORM R=AO mean must stay physically grounded`);
     assert.ok(audit.meanRoughnessU8 >= 45 && audit.meanRoughnessU8 <= 245, `${key} packed ORM G=Roughness must stay non-clipped`);
     if (key === 'metal') {
@@ -97,18 +104,26 @@ test('sculpted tactical_operator.glb and fp_rx24_rig.glb satisfy 3A triangle, uv
     const buf = await readFile(url);
     assert.equal(buf.toString('ascii', 0, 4), 'glTF');
     const jsonLen = buf.readUInt32LE(12);
-    return JSON.parse(buf.toString('utf8', 20, 20 + jsonLen)) as {
-      nodes: Array<{ name?: string; extras?: Record<string, unknown> }>;
-      meshes: Array<{ name?: string; primitives: Array<{ attributes: Record<string, number>; indices: number }> }>;
-      materials: Array<{ name?: string }>;
-      accessors: Array<{ count: number }>;
-      asset: { extras?: Record<string, unknown> };
+    return {
+      byteLength: buf.byteLength,
+      gltf: JSON.parse(buf.toString('utf8', 20, 20 + jsonLen)) as {
+        extensionsUsed?: string[];
+        nodes: Array<{ name?: string; extras?: Record<string, unknown> }>;
+        meshes: Array<{ name?: string; primitives: Array<{ attributes: Record<string, number>; indices: number }> }>;
+        materials: Array<{ name?: string }>;
+        accessors: Array<{ count: number }>;
+        asset: { extras?: Record<string, unknown> };
+      },
     };
   };
 
-  const opJson = await readGlbJson(operatorGlbURL);
+  const { byteLength: opBytes, gltf: opJson } = await readGlbJson(operatorGlbURL);
+  assert.ok(opBytes <= 4.5 * 1024 * 1024, `quantized tactical_operator.glb must stay <= 4.5 MiB (got ${opBytes} bytes)`);
+  assert.ok(opJson.extensionsUsed?.includes('KHR_mesh_quantization'), 'operator GLB must enable KHR_mesh_quantization');
   const opNodeNames = new Set(opJson.nodes.map(n => n.name).filter(Boolean));
   assert.ok(opNodeNames.has('OperatorFriendly') && opNodeNames.has('OperatorEnemy'), 'operator GLB must expose Friendly and Enemy sculpted roots');
+  assert.ok(opNodeNames.has('OperatorFriendlyCrouch') && opNodeNames.has('OperatorEnemyCrouch'), 'operator GLB must expose true anatomical bent-knee crouch stances');
+  assert.ok(opNodeNames.has('FriendlyLeftLeg') && opNodeNames.has('FriendlyRightLeg'), 'operator GLB must expose hip-pivoted stride leg nodes');
   const opMatNames = new Set(opJson.materials.map(m => m.name).filter(Boolean));
   for (const reqMat of ['OperatorMatteBDU', 'OperatorCarrierAndHelmet', 'OperatorVisorAndWeapon']) {
     assert.ok(opMatNames.has(reqMat), `operator GLB missing calibrated material ${reqMat}`);
@@ -121,10 +136,15 @@ test('sculpted tactical_operator.glb and fp_rx24_rig.glb satisfy 3A triangle, uv
   const opTris = Number(opJson.asset.extras?.trianglesPerOperator ?? 0);
   assert.ok(opTris >= 15000, `expected >= 15,000 sculpted triangles per operator, got ${opTris}`);
 
-  const fpJson = await readGlbJson(fpRx24GlbURL);
+  const { byteLength: fpBytes, gltf: fpJson } = await readGlbJson(fpRx24GlbURL);
+  assert.ok(fpBytes <= 4.5 * 1024 * 1024, `quantized fp_rx24_rig.glb must stay <= 4.5 MiB (got ${fpBytes} bytes)`);
+  assert.ok(fpJson.extensionsUsed?.includes('KHR_mesh_quantization'), '1P rig GLB must enable KHR_mesh_quantization');
   const fpNodeNames = new Set(fpJson.nodes.map(n => n.name).filter(Boolean));
-  for (const reqNode of ['rx24-static', 'rx24-magazine', 'rx24-bolt', 'rx24-trigger-arm', 'rx24-support-arm', 'rx24-holo-aperture', 'rx24-muzzle']) {
-    assert.ok(fpNodeNames.has(reqNode), `1P RX-24 GLB missing required node ${reqNode}`);
+  for (const reqNode of [
+    'rx24-static', 'rx24-magazine', 'rx24-bolt', 'rx24-trigger-arm', 'rx24-support-arm', 'rx24-holo-aperture', 'rx24-muzzle',
+    'p9-aaa-root', 'p9-slide', 'p9-magazine', 'relay-beacon-root',
+  ]) {
+    assert.ok(fpNodeNames.has(reqNode), `1P RX-24/P9/Beacon GLB missing required node ${reqNode}`);
   }
   const fpTris = Number(fpJson.asset.extras?.totalTriangles ?? 0);
   assert.ok(fpTris >= 15000, `expected >= 15,000 sculpted 1P carbine + glove triangles, got ${fpTris}`);
@@ -263,3 +283,64 @@ test('3A tactical operator geometry replaces 120-tri voxel box with >2000-tri sm
     enemy.dispose();
   }
 });
+
+test('Soundscape activates true 3D Web Audio HRTF PannerNode and syncs AudioListener orientation when supported', async () => {
+  const createdPanners: Array<{ panningModel: string; x: number; y: number; z: number }> = [];
+  const listenerState = {
+    positionX: { value: 0 }, positionY: { value: 0 }, positionZ: { value: 0 },
+    forwardX: { value: 0 }, forwardY: { value: 0 }, forwardZ: { value: -1 },
+    upX: { value: 0 }, upY: { value: 1 }, upZ: { value: 0 },
+  };
+  class HrtfMockAudioContext {
+    state = 'running';
+    sampleRate = 48000;
+    destination = {};
+    listener = listenerState;
+    createBuffer(_ch: number, len: number) { return { length: len, copyToChannel() {} }; }
+    createGain() { return { gain: { value: 0 }, connect(n: unknown) { return n; }, disconnect() {} }; }
+    createStereoPanner() { return { pan: { value: 0 }, connect(n: unknown) { return n; }, disconnect() {} }; }
+    createPanner() {
+      const rec = { panningModel: 'equalpower', x: 0, y: 0, z: 0 };
+      createdPanners.push(rec);
+      return {
+        get panningModel() { return rec.panningModel; },
+        set panningModel(v: string) { rec.panningModel = v; },
+        distanceModel: 'inverse',
+        refDistance: 1,
+        maxDistance: 10000,
+        rolloffFactor: 1,
+        positionX: { set value(v: number) { rec.x = v; } },
+        positionY: { set value(v: number) { rec.y = v; } },
+        positionZ: { set value(v: number) { rec.z = v; } },
+        connect(n: unknown) { return n; },
+        disconnect() {},
+      };
+    }
+    createBiquadFilter() { return { type: 'lowpass', frequency: { value: 20000 }, Q: { value: 1 }, connect(n: unknown) { return n; }, disconnect() {} }; }
+    createBufferSource() { return { buffer: null, onended: null, connect(n: unknown) { return n; }, disconnect() {}, start() {}, stop() {} }; }
+    close() { return Promise.resolve(); }
+  }
+
+  const origAudio = globalThis.AudioContext;
+  globalThis.AudioContext = HrtfMockAudioContext as unknown as typeof AudioContext;
+  const game = await Game.create(1, squadSpecs('normal'), {}, { formation: 'squads-v1' });
+  const sound = new Soundscape();
+  try {
+    await sound.unlock();
+    const player = game.state.actors.find(a => a.id === 'player')!;
+    player.position = { x: 2.0, y: 0.0, z: -6.0 };
+    sound.mixBatch([{ cue: 'shot', position: { x: 6.5, y: 0.0, z: -2.0 }, radius: 40, enemy: true }], player, Math.PI * 0.25, MAP.walls);
+    assert.equal(createdPanners.length, 1);
+    assert.equal(createdPanners[0]!.panningModel, 'HRTF');
+    assert.equal(createdPanners[0]!.x, 6.5);
+    assert.equal(createdPanners[0]!.z, 2.0);
+    assert.equal(listenerState.positionX.value, 2.0);
+    assert.equal(listenerState.positionZ.value, 6.0);
+    assert.ok(Math.abs(listenerState.forwardX.value - Math.SQRT1_2) < 1e-5);
+  } finally {
+    sound.dispose();
+    game.dispose();
+    globalThis.AudioContext = origAudio;
+  }
+});
+

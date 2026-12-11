@@ -740,6 +740,25 @@ class DressingBuilder {
     }
   }
 
+  /** Precast floor curbs, cast-iron drainage trench grates & tactical site plinth (all max.y < 0.12m < 0.15m walkable floor threshold). */
+  private courtyardFloorRelief() {
+    this.box(0.28, 0.075, 29.0, this.concrete, -11.78, 0.0375, 0.0, 1.4);
+    this.box(0.28, 0.075, 29.0, this.concrete, 11.78, 0.0375, 0.0, 1.4);
+    this.box(1.48, 0.065, 16.3, this.concrete, -4.0, 0.0325, -1.0, 1.4);
+    this.box(1.48, 0.065, 16.3, this.concrete, 4.0, 0.0325, -1.0, 1.4);
+    for (const gz of [-9.6, 3.8]) {
+      this.box(22.4, 0.010, 0.34, this.dark, 0.0, 0.005, gz, 0.8);
+      for (let gx = -10.4; gx <= 10.41; gx += 1.3) {
+        this.box(1.08, 0.016, 0.26, this.metal, gx, 0.008, gz, 0.65);
+      }
+    }
+    this.box(3.35, 0.024, 3.35, this.coverConcrete, 0.0, 0.012, 10.0, 1.5);
+    this.box(3.52, 0.032, 0.14, this.metal, 0.0, 0.016, 8.28, 0.9);
+    this.box(3.52, 0.032, 0.14, this.metal, 0.0, 0.016, 11.72, 0.9);
+    this.box(0.14, 0.032, 3.30, this.metal, -1.72, 0.016, 10.0, 0.9);
+    this.box(0.14, 0.032, 3.30, this.metal, 1.72, 0.016, 10.0, 0.9);
+  }
+
   build() {
     this.buildMaterials();
     this.shelter();
@@ -747,6 +766,7 @@ class DressingBuilder {
     this.northRepairBay();
     this.dividerRepairBay();
     this.perimeterArchitecture();
+    this.courtyardFloorRelief();
     this.vine();
   }
 }
