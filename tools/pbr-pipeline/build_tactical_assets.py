@@ -1216,8 +1216,8 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
                 iff_code_all[border_m] = 1
                 iff_code_all[inner_m] = 2
 
-            # Phong-subdivide organic BDU cloth & visor; weld smooth normals on hard armor/helmet to keep 4-stance GLB <= 110k tris!
-            if mname in ("Soldier_Clothes", "Soldier_Flesh"):
+            # Subdivide neck/collar flesh; weld smooth area-weighted normals across BAMEN organic meshes so 4-stance GLB stays <= 110k tris (a1dbv gate)!
+            if mname == "Soldier_Flesh":
                 ap, an, uv_sub, idx = phong_subdivide_organic(ap, uv, idx, alpha=0.38)
                 uv = uv_sub if uv_sub is not None else uv
             else:
