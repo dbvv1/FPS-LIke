@@ -402,10 +402,17 @@ def make_rounded_tube(
     wall(inner_loops, -1.0)
     cap(0, -1.0)
     cap(len(zs) - 1, 1.0)
+    uv_arr = np.array(uvs, dtype=np.float32)
+    if len(uv_arr):
+        q_uv = uv_arr.reshape(-1, 4, 2)
+        q_min = np.floor(q_uv.min(axis=1, keepdims=True))
+        q_uv = q_uv - q_min
+        q_span = np.maximum(q_uv.max(axis=1, keepdims=True), 1.0)
+        uv_arr = np.clip((q_uv / q_span).reshape(-1, 2), 0.0, 1.0).astype(np.float32)
     return (
         np.array(pos, dtype=np.float32),
         np.array(nrm, dtype=np.float32),
-        np.array(uvs, dtype=np.float32),
+        uv_arr,
         np.array(idx, dtype=np.uint32),
     )
 
@@ -520,11 +527,17 @@ def make_beveled_box(center, size, bevel: float = 0.006, rot_y: float = 0.0) -> 
         t_ax /= max(float(np.linalg.norm(t_ax)), 1e-12)
         b_ax = np.cross(fn, t_ax)
         base = len(pos)
+        poly_uv = []
         for p in pts:
             pw = R @ p + cen
             pos.append(pw)
             nrm.append(R @ fn)
-            uvs.append([float(np.dot(p, t_ax)) * 14.0, float(np.dot(p, b_ax)) * 14.0])
+            poly_uv.append([float(np.dot(p, t_ax)) * 14.0, float(np.dot(p, b_ax)) * 14.0])
+        puv_arr = np.array(poly_uv, dtype=np.float32)
+        puv_arr = puv_arr - np.floor(puv_arr.min(axis=0, keepdims=True))
+        puv_span = np.maximum(puv_arr.max(axis=0, keepdims=True), 1.0)
+        puv_arr = np.clip(puv_arr / puv_span, 0.0, 1.0)
+        uvs.extend(puv_arr.tolist())
         for k in range(1, len(pts) - 1):
             idx.extend([base, base + k, base + k + 1])
     return (
@@ -885,7 +898,42 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
     joint_mats = np.array([world_m[nid] @ ibm[ji] for ji, nid in enumerate(skin["joints"])], dtype=np.float64)
     bind_joint_mats = np.array([bind_world_m[nid] @ ibm[ji] for ji, nid in enumerate(skin["joints"])], dtype=np.float64)
 
-    # First pass: determine exact ground minY & head maxY + Bind-Pose vertex coordinates for clean upper-arm IFF brassards
+    # Map BAMEN's 78 Mixamo joints (0..77) onto our clean 20-joint actor-space Mixamo humanoid skeleton (0..19)
+    BAMEN78_TO_20 = np.zeros(78, dtype=np.int32)
+    BAMEN78_TO_20[0] = 0       # mixamorig:Hips
+    BAMEN78_TO_20[1] = 1       # mixamorig:Spine
+    BAMEN78_TO_20[2] = 2       # mixamorig:Spine1
+    BAMEN78_TO_20[3] = 3       # mixamorig:Spine2
+    BAMEN78_TO_20[4] = 4       # mixamorig:Neck
+    BAMEN78_TO_20[5:8] = 5     # mixamorig:Head (+ HeadTop_End)
+    BAMEN78_TO_20[8] = 6       # mixamorig:LeftShoulder
+    BAMEN78_TO_20[9] = 7       # mixamorig:LeftArm
+    BAMEN78_TO_20[10] = 8      # mixamorig:LeftForeArm
+    BAMEN78_TO_20[11:37] = 9   # mixamorig:LeftHand (+ fingers)
+    BAMEN78_TO_20[37] = 10     # mixamorig:RightShoulder
+    BAMEN78_TO_20[38] = 11     # mixamorig:RightArm
+    BAMEN78_TO_20[39] = 12     # mixamorig:RightForeArm
+    BAMEN78_TO_20[40:66] = 13  # mixamorig:RightHand (+ fingers)
+    BAMEN78_TO_20[66] = 14     # mixamorig:LeftUpLeg
+    BAMEN78_TO_20[67] = 15     # mixamorig:LeftLeg
+    BAMEN78_TO_20[68:72] = 16  # mixamorig:LeftFoot (+ toes)
+    BAMEN78_TO_20[72] = 17     # mixamorig:RightUpLeg
+    BAMEN78_TO_20[73] = 18     # mixamorig:RightLeg
+    BAMEN78_TO_20[74:78] = 19  # mixamorig:RightFoot (+ toes)
+
+    def dense20_to_top4(w20: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        order = np.argsort(-w20, axis=1)[:, :4]
+        top_w = np.take_along_axis(w20, order, axis=1).astype(np.float32)
+        top_j = np.where(top_w > 1e-6, order, 0).astype(np.uint8)
+        wsum = np.sum(top_w, axis=1, keepdims=True)
+        bad = (wsum <= 1e-6).ravel()
+        if np.any(bad):
+            top_w[bad] = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+            top_j[bad] = 0
+            wsum = np.sum(top_w, axis=1, keepdims=True)
+        return top_j, (top_w / wsum).astype(np.float32)
+
+    # First pass: determine exact ground minY & head maxY + Bind-Pose vertex coordinates + 20-joint weights
     raw_prims = []
     min_y, max_y = 1e9, -1e9
     for pr in g_b["meshes"][0]["primitives"]:
@@ -914,7 +962,11 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
         min_y = min(min_y, float(sk_pos[:, 1].min()))
         max_y = max(max_y, float(sk_pos[:, 1].max()))
         mname = g_b["materials"][pr["material"]]["name"]
-        raw_prims.append((mname, sk_pos, sk_nrm, uv, idx, bind_pos))
+        w20 = np.zeros((len(pos), 20), dtype=np.float32)
+        j20_raw = BAMEN78_TO_20[np.clip(jts, 0, 77)]
+        for c in range(4):
+            np.add.at(w20, (np.arange(len(pos)), j20_raw[:, c]), np.maximum(0.0, wts[:, c]).astype(np.float32))
+        raw_prims.append((mname, sk_pos, sk_nrm, uv, idx, bind_pos, w20))
 
     target_height = 1.81
     scale = target_height / (max_y - min_y)
@@ -1129,7 +1181,98 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
         t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
         return t * t * (3.0 - 2.0 * t)
 
-    root_nodes = []
+    # Build 20-joint actor-space Mixamo Humanoid Skeleton (identity bind rotation -> det(IBM)=1.0, 0.0mm bind twist!)
+    SKELETON_SPEC = [
+        ("mixamorig:Hips", -1),
+        ("mixamorig:Spine", 0),
+        ("mixamorig:Spine1", 1),
+        ("mixamorig:Spine2", 2),
+        ("mixamorig:Neck", 3),
+        ("mixamorig:Head", 4),
+        ("mixamorig:LeftShoulder", 3),
+        ("mixamorig:LeftArm", 6),
+        ("mixamorig:LeftForeArm", 7),
+        ("mixamorig:LeftHand", 8),
+        ("mixamorig:RightShoulder", 3),
+        ("mixamorig:RightArm", 10),
+        ("mixamorig:RightForeArm", 11),
+        ("mixamorig:RightHand", 12),
+        ("mixamorig:LeftUpLeg", 0),
+        ("mixamorig:LeftLeg", 14),
+        ("mixamorig:LeftFoot", 15),
+        ("mixamorig:RightUpLeg", 0),
+        ("mixamorig:RightLeg", 17),
+        ("mixamorig:RightFoot", 18),
+    ]
+    joint_world_pos = [bone_actor_pos(bname) for bname, _ in SKELETON_SPEC]
+    n_armature = len(gb.nodes)
+    gb.nodes.append({"name": "OperatorArmature", "children": []})
+    joint_node_ids: list[int] = []
+    ibm_bytes = bytearray()
+    for ji, (bname, parent_ji) in enumerate(SKELETON_SPEC):
+        wp = joint_world_pos[ji]
+        lp = wp if parent_ji < 0 else (wp - joint_world_pos[parent_ji])
+        jnid = len(gb.nodes)
+        gb.nodes.append({
+            "name": bname,
+            "translation": [round(float(lp[0]), 6), round(float(lp[1]), 6), round(float(lp[2]), 6)],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+        })
+        joint_node_ids.append(jnid)
+        if parent_ji < 0:
+            gb.nodes[n_armature]["children"].append(jnid)
+        else:
+            gb.nodes[joint_node_ids[parent_ji]].setdefault("children", []).append(jnid)
+        # Column-major glTF 2.0 IBM = Translation(-wp)
+        ibm_bytes.extend(struct.pack(
+            "<16f",
+            1.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            -float(wp[0]), -float(wp[1]), -float(wp[2]), 1.0,
+        ))
+    ibm_acc = gb.add_accessor(bytes(ibm_bytes), len(SKELETON_SPEC), "MAT4", 5126)
+    gb.skins.append({
+        "name": "OperatorMixamoSkin",
+        "skeleton": joint_node_ids[0],
+        "joints": joint_node_ids,
+        "inverseBindMatrices": ibm_acc,
+    })
+
+    # Exact bone-measured bent-knee crouch kinematics so boot soles plant at y=0.000m (zero float / zero clip)
+    v_thigh = joint_world_pos[15] - joint_world_pos[14]  # LeftLeg - LeftUpLeg
+    v_shin = joint_world_pos[16] - joint_world_pos[15]   # LeftFoot - LeftLeg
+    th_crouch_thigh = 0.94   # +53.9 deg forward thigh raise
+    th_crouch_shin = -1.60   # -91.7 deg knee bend (world shin = -0.66 rad)
+    th_crouch_foot = 0.66    # +37.8 deg ankle compensation -> world foot rot = 0.0 rad (flat boot sole!)
+    c_th, s_th = math.cos(th_crouch_thigh), math.sin(th_crouch_thigh)
+    w_sh = th_crouch_thigh + th_crouch_shin
+    c_sh, s_sh = math.cos(w_sh), math.sin(w_sh)
+    dy_thigh_new = c_th * float(v_thigh[1]) - s_th * float(v_thigh[2])
+    dy_shin_new = c_sh * float(v_shin[1]) - s_sh * float(v_shin[2])
+    foot_rise = (dy_thigh_new + dy_shin_new) - float(v_thigh[1] + v_shin[1])
+    hips_bind = joint_world_pos[0]
+    crouch_hips_y = float(hips_bind[1]) - foot_rise
+    crouch_hips_z = float(hips_bind[2]) + 0.045
+    gb.nodes[n_armature]["extras"] = {
+        "hipsBindY": round(float(hips_bind[1]), 6),
+        "hipsBindZ": round(float(hips_bind[2]), 6),
+        "crouchHipsY": round(crouch_hips_y, 6),
+        "crouchHipsZ": round(crouch_hips_z, 6),
+        "crouchAngles": [th_crouch_thigh, th_crouch_shin, th_crouch_foot],
+    }
+
+    def rigid_jw(n_verts: int, j0: int, j1: int = 0, w1: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+        j_arr = np.zeros((n_verts, 4), dtype=np.uint8)
+        w_arr = np.zeros((n_verts, 4), dtype=np.float32)
+        j_arr[:, 0] = j0
+        w_arr[:, 0] = 1.0 - w1
+        if w1 > 0.0:
+            j_arr[:, 1] = j1
+            w_arr[:, 1] = w1
+        return j_arr, w_arr
+
+    root_nodes = [n_armature]
     total_tris_per_op = 0
     for friendly in (True, False):
         # Grounded slate-charcoal / ranger-charcoal BDU (sRGB ~90..102 — NEVER flat dead-black!) + rich MOLLE Coyote-FDE carrier
@@ -1147,15 +1290,20 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
         holo_fde = hex_rgb(0xC29D6C)
         ear_col = hex_rgb(0x31363C if friendly else 0x3A2F2C)
 
-        buckets = [dict(p=[], n=[], u=[], c=[], i=[], off=0) for _ in range(3)]
+        buckets = [dict(p=[], n=[], u=[], c=[], j=[], w=[], i=[], off=0) for _ in range(3)]
 
-        def push(mat, p, n, u, idx, base_c, scale=3.2, shade=False, iff=False, dark_below=None, crease_ao=None, vest_trim=False):
+        def push(mat, p, n, u, idx, base_c, j_in, w_in, scale=3.2, shade=False, iff=False, dark_below=None, crease_ao=None, vest_trim=False):
             bk = buckets[mat]
             p = np.asarray(p, dtype=np.float32)
             n = np.asarray(n, dtype=np.float32)
             p_in_len = len(p)
             idx_in = idx
             p, n, uvq, idx_out = project_cardinal_chart_uvs(p, n, u, idx, scale=scale)
+            if len(p) == p_in_len:
+                j_out, w_out = j_in, w_in
+            else:
+                flat_tri = idx_in.reshape(-1)
+                j_out, w_out = j_in[flat_tri], w_in[flat_tri]
             cols = np.tile(base_c[None, :], (len(p), 1))
             if crease_ao is not None:
                 if len(p) == p_in_len:
@@ -1166,7 +1314,6 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
             if dark_below is not None:
                 cols[p[:, 1] < dark_below] = bdu_col
             if vest_trim:
-                # Frame plate-carrier waist, armholes & lateral cummerbund with dark Cordura edge piping so vest is never a flat tan blob
                 border = (
                     ((p[:, 1] > 1.06) & (p[:, 1] < 1.135))
                     | ((p[:, 1] > 1.505) & (p[:, 1] < 1.565))
@@ -1185,44 +1332,49 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
             bk["n"].append(n)
             bk["u"].append(uvq)
             bk["c"].append(cols)
+            bk["j"].append(j_out)
+            bk["w"].append(w_out)
             bk["i"].append(idx + bk["off"])
             bk["off"] += len(p)
 
-        def push_part(mat, part, color, scale=6.0):
-            push(mat, part[0], part[1], part[2], part[3], color, scale=scale)
+        def push_part(mat, part, color, scale=6.0, joint: int = 3, joint2: int = 0, w2: float = 0.0):
+            jp, wp = rigid_jw(len(part[0]), joint, joint2, w2)
+            push(mat, part[0], part[1], part[2], part[3], color, jp, wp, scale=scale)
 
-        for mname, sk_p, sk_n, uv, idx, bind_p in raw_prims:
+        for mname, sk_p, sk_n, uv, idx, bind_p, w20_raw in raw_prims:
             ap = to_actor_space(sk_p)
             an = to_actor_nrm(sk_n)
             if mname == "Soldier_Glass":
-                # Subdivide & weld native sculpted wrap-around ballistic goggles for crisp reflective cobalt-cyan / amber highlights
                 gp, gn, guv, gidx = phong_subdivide_organic(ap, uv, idx, alpha=0.35)
-                push(2, gp, gn, guv if guv is not None else uv, gidx, visor_col, scale=6.0)
+                gj, gw = rigid_jw(len(gp), 5)
+                push(2, gp, gn, guv if guv is not None else uv, gidx, visor_col, gj, gw, scale=6.0)
                 continue
             if mname == "Soldier_Metal":
-                push(2, ap, recompute_vertex_normals(ap, idx, weld_ref=ap), uv, idx, metal_col, scale=6.0)
+                mj, mw = dense20_to_top4(w20_raw)
+                push(2, ap, recompute_vertex_normals(ap, idx, weld_ref=ap), uv, idx, metal_col, mj, mw, scale=6.0)
                 continue
-            # Subdivide bind_p alongside ap so upper-arm IFF brassards stay strictly on T-pose biceps (zero cyan chest blob!)
-            tri0 = idx.reshape(-1, 3)
-            bp0, bp1, bp2 = bind_p[tri0[:, 0]], bind_p[tri0[:, 1]], bind_p[tri0[:, 2]]
-            bp_sub = np.stack([bp0, bp1, bp2, 0.5 * (bp0 + bp1), 0.5 * (bp1 + bp2), 0.5 * (bp2 + bp0)], axis=1).reshape(-1, 3)
+
+            w20_cur = w20_raw
+            if mname == "Soldier_Flesh":
+                tri0 = idx.reshape(-1, 3)
+                w0, w1_s, w2_s = w20_raw[tri0[:, 0]], w20_raw[tri0[:, 1]], w20_raw[tri0[:, 2]]
+                w20_cur = np.stack([w0, w1_s, w2_s, 0.5 * (w0 + w1_s), 0.5 * (w1_s + w2_s), 0.5 * (w2_s + w0)], axis=1).reshape(-1, 20)
+                ap, an, uv_sub, idx = phong_subdivide_organic(ap, uv, idx, alpha=0.38)
+                uv = uv_sub if uv_sub is not None else uv
+            else:
+                an = recompute_vertex_normals(ap, idx, weld_ref=ap)
+
             iff_code_all = None
             if mname == "Soldier_Clothes":
-                abx = np.abs(bp_sub[:, 0])
-                by = bp_sub[:, 1]
-                iff_code_all = np.zeros(len(bp_sub), dtype=np.int32)
+                abx = np.abs(bind_p[:, 0])
+                by = bind_p[:, 1]
+                iff_code_all = np.zeros(len(bind_p), dtype=np.int32)
                 border_m = (abx > 0.225) & (abx < 0.345) & (by > 1.54) & (by < 1.76)
                 inner_m = (abx > 0.242) & (abx < 0.328) & (by > 1.555) & (by < 1.745)
                 iff_code_all[border_m] = 1
                 iff_code_all[inner_m] = 2
 
-            # Subdivide neck/collar flesh; weld smooth area-weighted normals across BAMEN organic meshes so 4-stance GLB stays <= 110k tris (a1dbv gate)!
-            if mname == "Soldier_Flesh":
-                ap, an, uv_sub, idx = phong_subdivide_organic(ap, uv, idx, alpha=0.38)
-                uv = uv_sub if uv_sub is not None else uv
-            else:
-                bp_sub = bind_p
-                an = recompute_vertex_normals(ap, idx, weld_ref=ap)
+            j4_cur, w4_cur = dense20_to_top4(w20_cur)
             crease_ao_all = None
             if mname in ("Soldier_Clothes", "Soldier_Fabric"):
                 y = ap[:, 1]
@@ -1258,7 +1410,6 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
                 used, inv = np.unique(sel.ravel(), return_inverse=True)
                 sub_idx = inv.reshape(-1).astype(np.uint32)
                 if mat == 0:
-                    # Note: BAMEN 'Soldier_Skin' (|bind_x| ~ 0.65) is the sculpted tactical gloves; 'Soldier_Flesh' is collar/neck
                     col = {"Soldier_Boots": boot_col, "Soldier_Shoes": boot_col, "Soldier_Skin": dark_gear, "Soldier_Flesh": skin_col}.get(mname, bdu_col)
                     push(
                         0,
@@ -1267,17 +1418,15 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
                         uv[used],
                         sub_idx,
                         col,
+                        j4_cur[used],
+                        w4_cur[used],
                         scale=2.2,
                         shade=(mname != "Soldier_Flesh"),
                         iff=(iff_code_all[used] if iff_code_all is not None else None),
                         crease_ao=(crease_ao_all[used] if crease_ao_all is not None else None),
                     )
                 else:
-                    if mname == "Soldier_Iron":
-                        col = helmet_col
-                    else:
-                        col = carrier_col
-                    # Preserve native sculpted knee/hip armor contrast (no dark_below=1.04 wipe!) + dark Cordura vest edge piping
+                    col = helmet_col if mname == "Soldier_Iron" else carrier_col
                     push(
                         1,
                         ap[used],
@@ -1285,102 +1434,124 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
                         None if mname in ("Soldier_Armor", "Soldier_Elements") else uv[used],
                         sub_idx,
                         col,
+                        j4_cur[used],
+                        w4_cur[used],
                         scale=3.8,
                         shade=True,
                         vest_trim=(mname == "Soldier_Armor"),
                     )
 
-        # Mat 0 (dark webbing, Crye knee-pad hard impact caps & straps, goggle gasket, admin patch):
-        for part in pouch_frames + molle_straps + stanag_tops + kpad_caps + kpad_straps:
-            push_part(0, part, dark_gear, scale=3.2)
-        push_part(0, goggle_gasket, hex_rgb(0x15181D), scale=3.2)
-        push_part(0, admin_patch, dark_gear, scale=3.2)
-        push_part(0, admin_pip, iff_col, scale=3.2)
+        # Chest gear & held M4A1 carbine bound to Spine2 (joint 3); Head gear bound to Head (joint 5); Knee pads bound to LeftLeg(15)/RightLeg(18)
+        for part in pouch_frames + molle_straps + stanag_tops:
+            push_part(0, part, dark_gear, scale=3.2, joint=3)
+        for side_i, shin_j, thigh_j in ((0, 15, 14), (1, 18, 17)):
+            push_part(0, kpad_caps[side_i], dark_gear, scale=3.2, joint=shin_j, joint2=thigh_j, w2=0.15)
+            push_part(0, kpad_straps[side_i * 2], dark_gear, scale=3.2, joint=shin_j, joint2=thigh_j, w2=0.15)
+            push_part(0, kpad_straps[side_i * 2 + 1], dark_gear, scale=3.2, joint=shin_j, joint2=thigh_j, w2=0.15)
+            push_part(1, kpad_frames[side_i], pouch_col, scale=4.2, joint=shin_j, joint2=thigh_j, w2=0.15)
+        push_part(0, goggle_gasket, hex_rgb(0x15181D), scale=3.2, joint=5)
+        push_part(0, admin_patch, dark_gear, scale=3.2, joint=3)
+        push_part(0, admin_pip, iff_col, scale=3.2, joint=3)
         for part in retention_tabs:
-            push_part(1, part, carrier_col, scale=3.8)
-        push_part(0, radio, dark_gear, scale=3.2)
-        push_part(0, nvg_counterweight, dark_gear, scale=3.2)
+            push_part(1, part, carrier_col, scale=3.8, joint=3)
+        push_part(0, radio, dark_gear, scale=3.2, joint=3)
+        push_part(0, nvg_counterweight, dark_gear, scale=3.2, joint=5)
         for part in back_pack_parts:
-            push_part(0, part, dark_gear, scale=3.2)
-        # Mat 1 (contoured 3D STANAG chest pouches with stitched MOLLE UVs, Crye knee-pad Coyote surrounds, ear-pro, Wilcox shroud)
-        for part in pouches + kpad_frames:
-            push_part(1, part, pouch_col, scale=4.2)
-        push_part(1, earcup_l, ear_col, scale=3.2)
-        push_part(1, earcup_r, ear_col, scale=3.2)
-        push_part(1, nvg_shroud, hex_rgb(0x524639), scale=3.2)
-        # Mat 2 (hardware & optics): proud wrap-around reflective goggles, NVG arm/tubes/lenses/bridge, whip antenna, held carbine + EXPS3
-        push_part(2, goggle_visor, visor_col, scale=6.0)
-        push_part(2, nvg_arm, hex_rgb(0x3A424C))
+            push_part(0, part, dark_gear, scale=3.2, joint=3)
+        for part in pouches:
+            push_part(1, part, pouch_col, scale=4.2, joint=3)
+        push_part(1, earcup_l, ear_col, scale=3.2, joint=5)
+        push_part(1, earcup_r, ear_col, scale=3.2, joint=5)
+        push_part(1, nvg_shroud, hex_rgb(0x524639), scale=3.2, joint=5)
+        push_part(2, goggle_visor, visor_col, scale=6.0, joint=5)
+        push_part(2, nvg_arm, hex_rgb(0x3A424C), joint=5)
         for part in nvg_tubes:
-            push_part(2, part, hex_rgb(0x1B2027))
+            push_part(2, part, hex_rgb(0x1B2027), joint=5)
         for part in nvg_lenses:
-            push_part(2, part, nvg_lens_col)
-        push_part(2, nvg_bridge, hex_rgb(0x242A32))
-        push_part(2, antenna, hex_rgb(0x1B2027))
-        push_part(2, m4_body, metal_col)
-        push_part(2, m4_mag, hex_rgb(0x46505A))
-        push_part(2, m4_holo, holo_fde)
-        push_part(2, m4_holo_dark, hex_rgb(0x14181E))
+            push_part(2, part, nvg_lens_col, joint=5)
+        push_part(2, nvg_bridge, hex_rgb(0x242A32), joint=5)
+        push_part(2, antenna, hex_rgb(0x1B2027), joint=3)
+        push_part(2, m4_body, metal_col, joint=3)
+        push_part(2, m4_mag, hex_rgb(0x46505A), joint=3)
+        push_part(2, m4_holo, holo_fde, joint=3)
+        push_part(2, m4_holo_dark, hex_rgb(0x14181E), joint=3)
 
         team = "Friendly" if friendly else "Enemy"
-        mesh_names = (f"{team}BduMesh", f"{team}CarrierHelmetMesh", f"{team}VisorWeaponMesh")
-        stand_node_ids = []
-        crouch_node_ids = []
+        prim_specs = []
         tris_now = 0
         for mat, bk in enumerate(buckets):
             vp = np.vstack(bk["p"])
             vn = np.vstack(bk["n"])
             vu = np.vstack(bk["u"])
             vc = np.vstack(bk["c"])
+            vj = np.vstack(bk["j"])
+            vw = np.vstack(bk["w"])
             gidx = np.concatenate(bk["i"])
             tris_now += len(gidx) // 3
+            prim_specs.append((vp, vn, vu, vc, vj, vw, gidx, mat))
 
-            # 1) Standing operator: split Mat 0 BDU into Torso + Hip-Pivoted LeftLeg & RightLeg for bipedal stride animation
-            if mat == 0:
-                tri_m = gidx.reshape(-1, 3)
-                tc = vp[tri_m].mean(axis=1)
-                is_leg = tc[:, 1] < 0.88
-                l_mask = is_leg & (tc[:, 0] < 0.0)
-                r_mask = is_leg & (tc[:, 0] >= 0.0)
-                t_mask = ~is_leg
-                sub_specs = [
-                    (f"{team}BduTorso", t_mask, None, "torso"),
-                    (f"{team}LeftLeg", l_mask, np.array([-0.095, 0.88, 0.0], dtype=np.float32), "left-leg"),
-                    (f"{team}RightLeg", r_mask, np.array([0.095, 0.88, 0.0], dtype=np.float32), "right-leg"),
-                ]
-                for sname, smask, spivot, srole in sub_specs:
-                    sel = tri_m[smask]
-                    if len(sel) == 0:
-                        continue
-                    used_v, inv_v = np.unique(sel.ravel(), return_inverse=True)
-                    pts_local = vp[used_v] - spivot if spivot is not None else vp[used_v]
-                    mid = gb.add_primitive_mesh(f"{sname}Mesh", pts_local, vn[used_v], vu[used_v], inv_v.astype(np.uint32), mat, vc[used_v])
-                    nd: dict[str, object] = {"name": sname, "mesh": mid, "extras": {"role": srole}}
-                    if spivot is not None:
-                        nd["translation"] = [round(float(x), 6) for x in spivot]
-                    stand_node_ids.append(len(gb.nodes))
-                    gb.nodes.append(nd)
-            else:
-                mesh_idx = gb.add_primitive_mesh(mesh_names[mat], vp, vn, vu, gidx, mat, vc)
-                stand_node_ids.append(len(gb.nodes))
-                gb.nodes.append({"name": mesh_names[mat].replace("Mesh", ""), "mesh": mesh_idx})
-
-            # 2) True anatomical bent-knee crouch stance (eliminates scale.y=0.65 accordion squash!)
-            cp, cn = crouch_articulate_mesh(vp, vn, gidx)
-            cmid = gb.add_primitive_mesh(f"{team}Crouch_{mesh_names[mat]}", cp, cn, vu, gidx, mat, vc)
-            crouch_node_ids.append(len(gb.nodes))
-            gb.nodes.append({"name": f"{team}Crouch_{mat}", "mesh": cmid})
-
+        skinned_mid = gb.add_skinned_multi_primitive_mesh(f"Operator{team}SkinnedMesh", prim_specs)
         n_root = len(gb.nodes)
-        gb.nodes.append({"name": "OperatorFriendly" if friendly else "OperatorEnemy", "children": stand_node_ids})
+        gb.nodes.append({"name": f"Operator{team}", "mesh": skinned_mid, "skin": 0})
         root_nodes.append(n_root)
-
-        n_crouch_root = len(gb.nodes)
-        gb.nodes.append({"name": "OperatorFriendlyCrouch" if friendly else "OperatorEnemyCrouch", "children": crouch_node_ids})
-        root_nodes.append(n_crouch_root)
-
         if friendly:
             total_tris_per_op = int(tris_now)
+
+    # Author 4 twist-free monotonic skeletal animation clips (ready_idle, walk, crouch_idle, death)
+    def q_rx(a: float) -> list[float]:
+        return [math.sin(a * 0.5), 0.0, 0.0, math.cos(a * 0.5)]
+
+    def q_ry(a: float) -> list[float]:
+        return [0.0, math.sin(a * 0.5), 0.0, math.cos(a * 0.5)]
+
+    def add_clip(clip_name: str, times: list[float], tracks: list[tuple[int, str, list[list[float]]]]) -> None:
+        t_arr = np.array(times, dtype=np.float32)
+        in_acc = gb.add_accessor(t_arr.tobytes(), len(times), "SCALAR", 5126, vmin=[float(times[0])], vmax=[float(times[-1])])
+        samplers, channels = [], []
+        for j_ord, path, kfs in tracks:
+            v_arr = np.array(kfs, dtype=np.float32)
+            atype = "VEC4" if path == "rotation" else "VEC3"
+            out_acc = gb.add_accessor(v_arr.tobytes(), len(kfs), atype, 5126)
+            s_idx = len(samplers)
+            samplers.append({"input": in_acc, "interpolation": "LINEAR", "output": out_acc})
+            channels.append({"sampler": s_idx, "target": {"node": joint_node_ids[j_ord], "path": path}})
+        gb.animations.append({"name": clip_name, "samplers": samplers, "channels": channels})
+
+    hx, hy, hz = float(hips_bind[0]), float(hips_bind[1]), float(hips_bind[2])
+    add_clip("ready_idle", [0.0, 0.8, 1.6], [
+        (0, "translation", [[hx, hy, hz], [hx, hy - 0.008, hz], [hx, hy, hz]]),
+        (2, "rotation", [q_rx(0.0), q_rx(-0.022), q_rx(0.0)]),
+        (4, "rotation", [q_rx(0.0), q_rx(0.022), q_rx(0.0)]),
+    ])
+    add_clip("walk", [0.0, 0.25, 0.50, 0.75, 1.00], [
+        (0, "translation", [[hx, hy, hz], [hx, hy - 0.024, hz], [hx, hy, hz], [hx, hy - 0.024, hz], [hx, hy, hz]]),
+        (1, "rotation", [q_ry(0.0), q_ry(-0.055), q_ry(0.0), q_ry(0.055), q_ry(0.0)]),
+        (14, "rotation", [q_rx(0.0), q_rx(0.44), q_rx(0.0), q_rx(-0.36), q_rx(0.0)]),
+        (15, "rotation", [q_rx(-0.10), q_rx(-0.26), q_rx(-0.12), q_rx(-0.48), q_rx(-0.10)]),
+        (16, "rotation", [q_rx(0.10), q_rx(-0.14), q_rx(0.12), q_rx(0.24), q_rx(0.10)]),
+        (17, "rotation", [q_rx(0.0), q_rx(-0.36), q_rx(0.0), q_rx(0.44), q_rx(0.0)]),
+        (18, "rotation", [q_rx(-0.10), q_rx(-0.48), q_rx(-0.12), q_rx(-0.26), q_rx(-0.10)]),
+        (19, "rotation", [q_rx(0.10), q_rx(0.24), q_rx(0.12), q_rx(-0.14), q_rx(0.10)]),
+    ])
+    add_clip("crouch_idle", [0.0, 0.5, 1.0], [
+        (0, "translation", [[hx, crouch_hips_y, crouch_hips_z], [hx, crouch_hips_y - 0.006, crouch_hips_z], [hx, crouch_hips_y, crouch_hips_z]]),
+        (1, "rotation", [q_rx(-0.12), q_rx(-0.135), q_rx(-0.12)]),
+        (4, "rotation", [q_rx(0.12), q_rx(0.135), q_rx(0.12)]),
+        (14, "rotation", [q_rx(th_crouch_thigh), q_rx(th_crouch_thigh), q_rx(th_crouch_thigh)]),
+        (15, "rotation", [q_rx(th_crouch_shin), q_rx(th_crouch_shin), q_rx(th_crouch_shin)]),
+        (16, "rotation", [q_rx(th_crouch_foot), q_rx(th_crouch_foot), q_rx(th_crouch_foot)]),
+        (17, "rotation", [q_rx(th_crouch_thigh), q_rx(th_crouch_thigh), q_rx(th_crouch_thigh)]),
+        (18, "rotation", [q_rx(th_crouch_shin), q_rx(th_crouch_shin), q_rx(th_crouch_shin)]),
+        (19, "rotation", [q_rx(th_crouch_foot), q_rx(th_crouch_foot), q_rx(th_crouch_foot)]),
+    ])
+    add_clip("death", [0.0, 0.35, 0.70], [
+        (0, "translation", [[hx, hy, hz], [hx, crouch_hips_y, hz + 0.12], [hx, 0.22, hz + 0.36]]),
+        (0, "rotation", [q_rx(0.0), q_rx(0.55), q_rx(1.42)]),
+        (14, "rotation", [q_rx(0.0), q_rx(0.75), q_rx(0.25)]),
+        (15, "rotation", [q_rx(0.0), q_rx(-1.20), q_rx(-0.40)]),
+        (17, "rotation", [q_rx(0.0), q_rx(0.68), q_rx(0.20)]),
+        (18, "rotation", [q_rx(0.0), q_rx(-1.10), q_rx(-0.35)]),
+    ])
 
     meta = gb.save(
         OUT_OP_DIR / "tactical_operator.glb",
@@ -1740,8 +1911,24 @@ def build_fp_rx24_glb(cache_dir: Path, m4_parts: dict) -> dict:
     n_muz = len(gb.nodes)
     gb.nodes.append({"name": "rx24-muzzle", "translation": [round(float(x), 6) for x in muzzle_pt], "extras": {"role": "muzzle"}})
 
+    # Canonical a1dbv Wave AAA-4 R13 1P Weapon Sockets (Muzzle_Socket, Sight_Aim_Socket, Grip_R_Socket, Mag_Grab_Socket)
+    grip_r_pt = to_wp([0.0, -0.10, 0.04])
+    q_wp = [0.0, round(math.sin(yaw_in * 0.5), 6), 0.0, round(math.cos(yaw_in * 0.5), 6)]
+    n_sock_muzzle = len(gb.nodes)
+    gb.nodes.append({"name": "Muzzle_Socket", "translation": [round(float(x), 6) for x in muzzle_pt], "rotation": q_wp})
+    n_sock_sight = len(gb.nodes)
+    gb.nodes.append({"name": "Sight_Aim_Socket", "translation": [round(float(x), 6) for x in holo_lens_pt], "rotation": q_wp})
+    n_sock_grip = len(gb.nodes)
+    gb.nodes.append({"name": "Grip_R_Socket", "translation": [round(float(x), 6) for x in grip_r_pt], "rotation": q_wp})
+    n_sock_mag = len(gb.nodes)
+    gb.nodes.append({"name": "Mag_Grab_Socket", "translation": [0.0, 0.0, 0.0]})
+    gb.nodes[n_mag].setdefault("children", []).append(n_sock_mag)
+
     n_root = len(gb.nodes)
-    gb.nodes.append({"name": "rx24-aaa-root", "children": [n_static, n_mag, n_bolt, n_trig, n_supp, n_holo, n_muz]})
+    gb.nodes.append({
+        "name": "rx24-aaa-root",
+        "children": [n_static, n_mag, n_bolt, n_trig, n_supp, n_holo, n_muz, n_sock_muzzle, n_sock_sight, n_sock_grip],
+    })
 
     # 5. Sculpted PBR 1P P9 Tactical Sidearm + Sculpted Armored Relay Beacon (eliminates AT-01/AT-02 primitive boxes)
     props = build_sculpted_sidearm_and_beacon(make_beveled_box, make_cylinder_mesh, merge_meshes)

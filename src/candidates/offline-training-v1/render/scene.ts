@@ -93,6 +93,17 @@ export class View {
   private lastArtState = '';
   private lastMaterialState = '';
   private lastPbrState = '';
+  private swayYawPrev = NaN;
+  private swayPitchPrev = NaN;
+  private swayX = 0;
+  private swayY = 0;
+  private swayRoll = 0;
+  private swayVx = 0;
+  private swayVy = 0;
+  private swayVroll = 0;
+  private trauma = 0;
+  private traumaShotCount = 0;
+  private traumaPrevHp = 100;
   constructor(canvas: HTMLCanvasElement, captureSize?: { width: number; height: number }) {
     this.captureSize = captureSize;
     this.geometries.add(this.flash.geometry); this.materials.add(this.flash.material);
@@ -616,13 +627,48 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
     if (observer) {
       cameraPose(this.camera, observer.position, observer.yaw, observer.pitch);
     } else {
+      const fdt = Math.min(0.05, Math.max(0.001, _dt > 0 ? _dt : 0.01667));
+      let dYaw = Number.isFinite(this.swayYawPrev) ? yaw - this.swayYawPrev : 0;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      const dPitch = Number.isFinite(this.swayPitchPrev) ? pitch - this.swayPitchPrev : 0;
+      this.swayYawPrev = yaw;
+      this.swayPitchPrev = pitch;
+
+      // Second-order (f=4.5Hz, zeta=0.65) tactical weapon inertia lag spring (zero allocations)
+      const w0 = 28.2743;
+      const damp = 36.7566;
+      const tx = Math.max(-0.024, Math.min(0.024, -dYaw * 0.055));
+      const ty = Math.max(-0.020, Math.min(0.020, dPitch * 0.045));
+      const tr = Math.max(-0.062, Math.min(0.062, -dYaw * 0.30 - player.input.x * 0.026));
+      this.swayVx += ((tx - this.swayX) * w0 * w0 - this.swayVx * damp) * fdt;
+      this.swayVy += ((ty - this.swayY) * w0 * w0 - this.swayVy * damp) * fdt;
+      this.swayVroll += ((tr - this.swayRoll) * w0 * w0 - this.swayVroll * damp) * fdt;
+      this.swayX = Math.max(-0.032, Math.min(0.032, this.swayX + this.swayVx * fdt));
+      this.swayY = Math.max(-0.028, Math.min(0.028, this.swayY + this.swayVy * fdt));
+      this.swayRoll = Math.max(-0.085, Math.min(0.085, this.swayRoll + this.swayVroll * fdt));
+
+      // Trauma^3 micro-roll on local weapon discharge or incoming hit
+      if (state.shots.length < this.traumaShotCount) this.traumaShotCount = state.shots.length;
+      if (state.shots.length > this.traumaShotCount) {
+        const latest = state.shots[state.shots.length - 1];
+        this.traumaShotCount = state.shots.length;
+        if (latest && latest.actorId === player.id) this.trauma = Math.min(1, this.trauma + 0.22);
+      }
+      if (player.hp < this.traumaPrevHp) {
+        this.trauma = Math.min(1, this.trauma + 0.45);
+      }
+      this.traumaPrevHp = player.hp;
+      this.trauma = Math.max(0, this.trauma - fdt * 3.1);
+      const camRoll = this.trauma * this.trauma * this.trauma * 0.016 * Math.sin(now * 0.047);
+
       this.camera.position.set(eyeX, eyeY, -eyeZ);
-      this.camera.rotation.set(pitch, -yaw, 0, 'YXZ');
+      this.camera.rotation.set(pitch, -yaw, camRoll, 'YXZ');
     }
     const fov = observer?.fov ?? 80;
     if (this.camera.fov !== fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
-    this.weapon.position.set(pose.x, pose.y, pose.z);
-    this.weapon.rotation.set(pose.pitch, 0, pose.roll, 'ZYX');
+    this.weapon.position.set(pose.x + (observer ? 0 : this.swayX), pose.y + (observer ? 0 : this.swayY), pose.z);
+    this.weapon.rotation.set(pose.pitch, observer ? 0 : this.swayX * 0.55, pose.roll + (observer ? 0 : this.swayRoll), 'ZYX');
     this.weapon.visible = !observer && player.hp > 0;
     const useGlbFpRifle = Boolean(this.tacticalAssets?.fpRifleReady);
     const useGlbFpSidearm = Boolean(this.tacticalAssets?.fpSidearmReady);
@@ -953,6 +999,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
   }
   reset() {
     this.artPresented = false; this.environmentPresented = false; this.pbrPresented = false; this.muzzleLight.intensity = 0; this.feedback.reset(); this.ballistics.reset();
+    this.swayYawPrev = NaN; this.swayPitchPrev = NaN; this.swayX = 0; this.swayY = 0; this.swayRoll = 0; this.swayVx = 0; this.swayVy = 0; this.swayVroll = 0; this.trauma = 0; this.traumaShotCount = 0; this.traumaPrevHp = 100;
     for (let i = 0; i < this.impacts.length; i++) this.impacts[i]!.visible = false;
     for (let i = 0; i < this.smokes.length; i++) this.smokes[i]!.group.visible = false;
     for (let i = 0; i < this.recons.length; i++) this.recons[i]!.group.visible = false;

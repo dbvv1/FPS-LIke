@@ -13,6 +13,7 @@ import { buildTacticalOperatorGeometry } from '../../src/candidates/offline-trai
 import { weaponParts } from '../../src/candidates/offline-training-v1/render/weapon.js';
 import { BallisticVfx, MAX_SHELLS } from '../../src/candidates/offline-training-v1/render/ballistics.js';
 import { Soundscape } from '../../src/candidates/offline-training-v1/render/audio.js';
+import { synthesize } from '../../src/candidates/offline-training-v1/render/synth.js';
 import { Game } from '../../src/candidates/offline-training-v1/sim/game.js';
 import { squadSpecs } from '../../src/candidates/offline-training-v1/session/squads.js';
 
@@ -108,9 +109,11 @@ test('sculpted tactical_operator.glb and fp_rx24_rig.glb satisfy 3A triangle, uv
       byteLength: buf.byteLength,
       gltf: JSON.parse(buf.toString('utf8', 20, 20 + jsonLen)) as {
         extensionsUsed?: string[];
-        nodes: Array<{ name?: string; extras?: Record<string, unknown> }>;
+        nodes: Array<{ name?: string; skin?: number; extras?: Record<string, unknown> }>;
         meshes: Array<{ name?: string; primitives: Array<{ attributes: Record<string, number>; indices: number }> }>;
         materials: Array<{ name?: string }>;
+        skins?: Array<{ name?: string; joints: number[]; inverseBindMatrices?: number }>;
+        animations?: Array<{ name?: string; samplers: unknown[]; channels: unknown[] }>;
         accessors: Array<{ count: number }>;
         asset: { extras?: Record<string, unknown> };
       },
@@ -118,12 +121,20 @@ test('sculpted tactical_operator.glb and fp_rx24_rig.glb satisfy 3A triangle, uv
   };
 
   const { byteLength: opBytes, gltf: opJson } = await readGlbJson(operatorGlbURL);
-  assert.ok(opBytes <= 4.5 * 1024 * 1024, `quantized tactical_operator.glb must stay <= 4.5 MiB (got ${opBytes} bytes)`);
+  assert.ok(opBytes <= 1.8 * 1024 * 1024, `meshopt-packed skinned tactical_operator.glb must stay <= 1.8 MiB (got ${opBytes} bytes)`);
   assert.ok(opJson.extensionsUsed?.includes('KHR_mesh_quantization'), 'operator GLB must enable KHR_mesh_quantization');
+  assert.ok(opJson.extensionsUsed?.includes('EXT_meshopt_compression'), 'operator GLB must enable EXT_meshopt_compression');
+  assert.equal(opJson.skins?.length, 1, 'operator GLB must expose dynamic glTF Mixamo humanoid skin');
+  assert.ok((opJson.skins?.[0]?.joints.length ?? 0) >= 15, 'operator skin must bind standard humanoid joints');
+  const opAnimNames = new Set((opJson.animations ?? []).map(a => a.name).filter(Boolean));
+  for (const reqClip of ['ready_idle', 'walk', 'crouch_idle', 'death']) {
+    assert.ok(opAnimNames.has(reqClip), `operator GLB missing skeletal animation clip ${reqClip}`);
+  }
   const opNodeNames = new Set(opJson.nodes.map(n => n.name).filter(Boolean));
-  assert.ok(opNodeNames.has('OperatorFriendly') && opNodeNames.has('OperatorEnemy'), 'operator GLB must expose Friendly and Enemy sculpted roots');
-  assert.ok(opNodeNames.has('OperatorFriendlyCrouch') && opNodeNames.has('OperatorEnemyCrouch'), 'operator GLB must expose true anatomical bent-knee crouch stances');
-  assert.ok(opNodeNames.has('FriendlyLeftLeg') && opNodeNames.has('FriendlyRightLeg'), 'operator GLB must expose hip-pivoted stride leg nodes');
+  assert.ok(opNodeNames.has('OperatorFriendly') && opNodeNames.has('OperatorEnemy'), 'operator GLB must expose Friendly and Enemy skinned roots');
+  for (const reqBone of ['mixamorig:Hips', 'mixamorig:Spine', 'mixamorig:Head', 'mixamorig:LeftUpLeg', 'mixamorig:LeftLeg', 'mixamorig:RightUpLeg', 'mixamorig:RightLeg']) {
+    assert.ok(opNodeNames.has(reqBone), `operator GLB missing Mixamo core bone ${reqBone}`);
+  }
   const opMatNames = new Set(opJson.materials.map(m => m.name).filter(Boolean));
   for (const reqMat of ['OperatorMatteBDU', 'OperatorCarrierAndHelmet', 'OperatorVisorAndWeapon']) {
     assert.ok(opMatNames.has(reqMat), `operator GLB missing calibrated material ${reqMat}`);
@@ -131,17 +142,20 @@ test('sculpted tactical_operator.glb and fp_rx24_rig.glb satisfy 3A triangle, uv
   for (const m of opJson.meshes) {
     for (const pr of m.primitives) {
       assert.ok('TEXCOORD_0' in pr.attributes && 'TEXCOORD_1' in pr.attributes, 'operator GLB primitives must bind TEXCOORD_0 and uv1 (TEXCOORD_1)');
+      assert.ok('JOINTS_0' in pr.attributes && 'WEIGHTS_0' in pr.attributes, 'operator GLB primitives must bind JOINTS_0 and WEIGHTS_0');
     }
   }
   const opTris = Number(opJson.asset.extras?.trianglesPerOperator ?? 0);
   assert.ok(opTris >= 15000, `expected >= 15,000 sculpted triangles per operator, got ${opTris}`);
 
   const { byteLength: fpBytes, gltf: fpJson } = await readGlbJson(fpRx24GlbURL);
-  assert.ok(fpBytes <= 4.5 * 1024 * 1024, `quantized fp_rx24_rig.glb must stay <= 4.5 MiB (got ${fpBytes} bytes)`);
+  assert.ok(fpBytes <= 4.2 * 1024 * 1024, `meshopt-packed fp_rx24_rig.glb must stay <= 4.2 MiB (got ${fpBytes} bytes)`);
   assert.ok(fpJson.extensionsUsed?.includes('KHR_mesh_quantization'), '1P rig GLB must enable KHR_mesh_quantization');
+  assert.ok(fpJson.extensionsUsed?.includes('EXT_meshopt_compression'), '1P rig GLB must enable EXT_meshopt_compression');
   const fpNodeNames = new Set(fpJson.nodes.map(n => n.name).filter(Boolean));
   for (const reqNode of [
     'rx24-static', 'rx24-magazine', 'rx24-bolt', 'rx24-trigger-arm', 'rx24-support-arm', 'rx24-holo-aperture', 'rx24-muzzle',
+    'Muzzle_Socket', 'Sight_Aim_Socket', 'Grip_R_Socket', 'Mag_Grab_Socket',
     'p9-aaa-root', 'p9-slide', 'p9-magazine', 'relay-beacon-root',
   ]) {
     assert.ok(fpNodeNames.has(reqNode), `1P RX-24/P9/Beacon GLB missing required node ${reqNode}`);
@@ -317,7 +331,7 @@ test('Soundscape activates true 3D Web Audio HRTF PannerNode and syncs AudioList
       };
     }
     createBiquadFilter() { return { type: 'lowpass', frequency: { value: 20000 }, Q: { value: 1 }, connect(n: unknown) { return n; }, disconnect() {} }; }
-    createBufferSource() { return { buffer: null, onended: null, connect(n: unknown) { return n; }, disconnect() {}, start() {}, stop() {} }; }
+    createBufferSource() { return { buffer: null, playbackRate: { value: 1 }, onended: null, connect(n: unknown) { return n; }, disconnect() {}, start() {}, stop() {} }; }
     close() { return Promise.resolve(); }
   }
 
@@ -341,6 +355,18 @@ test('Soundscape activates true 3D Web Audio HRTF PannerNode and syncs AudioList
     sound.dispose();
     game.dispose();
     globalThis.AudioContext = origAudio;
+  }
+
+  // Verify layered physical foley cues carry crisp high-frequency transient energy (not flat pure-sine beeps)
+  for (const cue of ['shot', 'step', 'plant', 'reload-out', 'reload-bolt'] as const) {
+    const wave = synthesize(cue, 'rifle', 48000);
+    let diffEnergy = 0;
+    const earlySamples = Math.min(wave.length - 1, Math.floor(48000 * 0.015));
+    for (let i = 1; i <= earlySamples; i++) {
+      const d = wave[i]! - wave[i - 1]!;
+      diffEnergy += d * d;
+    }
+    assert.ok(diffEnergy > 0.25, `${cue} early transient must carry real broadband mechanical/grit energy (got ${diffEnergy})`);
   }
 });
 

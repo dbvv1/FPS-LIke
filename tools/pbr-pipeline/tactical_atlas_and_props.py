@@ -10,17 +10,20 @@ import io
 import json
 import math
 import struct
+import tempfile
 from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image
+from glb_meshopt_packer import quantize_pack_glb
 
 
 class QuantizedGlbBuilder:
-    """glTF 2.0 binary compiler with vertex welding + 4-byte-aligned KHR_mesh_quantization."""
+    """glTF 2.0 binary compiler with vertex welding + 16-bit KHR_mesh_quantization + EXT_meshopt_compression."""
 
-    def __init__(self, quantize: bool = True) -> None:
-        self.quantize = quantize
+    def __init__(self, quantize: bool = True, use_meshopt: bool = True) -> None:
+        self.use_meshopt = bool(quantize and use_meshopt)
+        self.quantize = bool(quantize and not self.use_meshopt)
         self.buffer = bytearray()
         self.buffer_views: list[dict] = []
         self.accessors: list[dict] = []
@@ -29,6 +32,8 @@ class QuantizedGlbBuilder:
         self.materials: list[dict] = []
         self.meshes: list[dict] = []
         self.nodes: list[dict] = []
+        self.skins: list[dict] = []
+        self.animations: list[dict] = []
         self._mesh_scales: dict[int, float] = {}
         self._bv_cache: dict[tuple[str, int | None, int | None], int] = {}
 
@@ -208,6 +213,94 @@ class QuantizedGlbBuilder:
             self._mesh_scales[mesh_id] = q_scale
         return mesh_id
 
+    def add_skinned_multi_primitive_mesh(
+        self,
+        name: str,
+        prim_specs: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, int]],
+    ) -> int:
+        """Welds & appends a multi-primitive skinned glTF mesh (POS, NRM, UV0/1, COLOR_0, JOINTS_0, WEIGHTS_0)."""
+        primitives: list[dict] = []
+        for pos, nrm, uv, col, jts, wts, idx, mat_idx in prim_specs:
+            pos_f = np.ascontiguousarray(pos, dtype=np.float32)
+            nrm_f = np.ascontiguousarray(nrm, dtype=np.float32)
+            nn = np.maximum(np.linalg.norm(nrm_f, axis=-1, keepdims=True), 1e-6)
+            nrm_f = nrm_f / nn
+            uv_f = np.ascontiguousarray(uv, dtype=np.float32)
+            idx_u32 = np.ascontiguousarray(idx.ravel(), dtype=np.uint32)
+            col_f = np.ascontiguousarray(np.clip(col, 0.0, 1.0), dtype=np.float32)
+            if col_f.shape[1] == 3:
+                col_f = np.concatenate([col_f, np.ones((len(col_f), 1), dtype=np.float32)], axis=1)
+            jts_u8 = np.ascontiguousarray(jts, dtype=np.uint8)
+            wts_f = np.ascontiguousarray(np.maximum(0.0, wts), dtype=np.float32)
+            wsum = np.sum(wts_f, axis=-1, keepdims=True)
+            wts_f = np.where(wsum > 1e-6, wts_f / np.maximum(wsum, 1e-6), np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32))
+
+            # Byte-row deduplication preserving skin joints & weights
+            pos_q = np.round(pos_f * 10000.0).astype(np.int32)
+            nrm_q = np.round(nrm_f * 127.0).astype(np.int32)
+            uv_q = np.round(uv_f * 2048.0).astype(np.int32)
+            col_q = np.round(col_f * 4095.0).astype(np.int32)
+            wts_q = np.round(wts_f * 4095.0).astype(np.int32)
+            key_mat = np.ascontiguousarray(
+                np.hstack([
+                    pos_q[idx_u32],
+                    nrm_q[idx_u32],
+                    uv_q[idx_u32],
+                    col_q[idx_u32],
+                    jts_u8[idx_u32].astype(np.int32),
+                    wts_q[idx_u32],
+                ])
+            )
+            row_dtype = np.dtype((np.void, key_mat.dtype.itemsize * key_mat.shape[1]))
+            row_view = key_mat.view(row_dtype).ravel()
+            _, first_idx, inv_idx = np.unique(row_view, return_index=True, return_inverse=True)
+            order = np.argsort(first_idx)
+            remap = np.empty_like(order)
+            remap[order] = np.arange(len(order))
+            keep = idx_u32[first_idx[order]]
+            idx_welded = remap[inv_idx].astype(np.uint32)
+
+            pw = np.ascontiguousarray(pos_f[keep], dtype=np.float32)
+            nw = np.ascontiguousarray(nrm_f[keep], dtype=np.float32)
+            uw = np.ascontiguousarray(uv_f[keep], dtype=np.float32)
+            cw = np.ascontiguousarray(col_f[keep], dtype=np.float32)
+            jw = np.ascontiguousarray(jts_u8[keep], dtype=np.uint8)
+            ww = np.ascontiguousarray(wts_f[keep], dtype=np.float32)
+            vcnt = len(keep)
+
+            pos_acc = self.add_accessor(
+                pw.tobytes(), vcnt, "VEC3", 5126, target=34962,
+                vmin=[float(x) for x in pw.min(axis=0)], vmax=[float(x) for x in pw.max(axis=0)],
+            )
+            nrm_acc = self.add_accessor(nw.tobytes(), vcnt, "VEC3", 5126, target=34962)
+            uv_acc = self.add_accessor(uw.tobytes(), vcnt, "VEC2", 5126, target=34962)
+            col_acc = self.add_accessor(cw.tobytes(), vcnt, "VEC4", 5126, target=34962)
+            jts_acc = self.add_accessor(jw.tobytes(), vcnt, "VEC4", 5121, target=34962)
+            wts_acc = self.add_accessor(ww.tobytes(), vcnt, "VEC4", 5126, target=34962)
+            if vcnt < 65535:
+                idx_arr = np.ascontiguousarray(idx_welded, dtype=np.uint16)
+                idx_acc = self.add_accessor(idx_arr.tobytes(), len(idx_arr), "SCALAR", 5123, target=34963)
+            else:
+                idx_arr = np.ascontiguousarray(idx_welded, dtype=np.uint32)
+                idx_acc = self.add_accessor(idx_arr.tobytes(), len(idx_arr), "SCALAR", 5125, target=34963)
+
+            primitives.append({
+                "attributes": {
+                    "POSITION": pos_acc,
+                    "NORMAL": nrm_acc,
+                    "TEXCOORD_0": uv_acc,
+                    "TEXCOORD_1": uv_acc,
+                    "COLOR_0": col_acc,
+                    "JOINTS_0": jts_acc,
+                    "WEIGHTS_0": wts_acc,
+                },
+                "indices": idx_acc,
+                "material": mat_idx,
+            })
+        mesh_id = len(self.meshes)
+        self.meshes.append({"name": name, "primitives": primitives})
+        return mesh_id
+
     def save(self, out_path: Path, root_nodes: list[int], extras: dict | None = None) -> dict:
         # Automatically attach uniform quantization scale to mesh nodes that didn't specify custom scale
         if self.quantize:
@@ -219,7 +312,7 @@ class QuantizedGlbBuilder:
 
         self._align4()
         gltf: dict[str, object] = {
-            "asset": {"version": "2.0", "generator": "FPS-Like-AAA-Quantized-Compiler/3.0"},
+            "asset": {"version": "2.0", "generator": "FPS-Like-AAA-Meshopt-Compiler/4.0"},
             "scene": 0,
             "scenes": [{"name": "Scene", "nodes": root_nodes}],
             "nodes": self.nodes,
@@ -229,6 +322,10 @@ class QuantizedGlbBuilder:
             "bufferViews": self.buffer_views,
             "buffers": [{"byteLength": len(self.buffer)}],
         }
+        if self.skins:
+            gltf["skins"] = self.skins
+        if self.animations:
+            gltf["animations"] = self.animations
         if self.quantize:
             gltf["extensionsUsed"] = ["KHR_mesh_quantization"]
             gltf["extensionsRequired"] = ["KHR_mesh_quantization"]
@@ -252,6 +349,16 @@ class QuantizedGlbBuilder:
         out.extend(self.buffer)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         raw = bytes(out)
+        if self.use_meshopt:
+            with tempfile.NamedTemporaryFile(suffix=".glb", delete=False) as tf:
+                tmp_path = Path(tf.name)
+                tf.write(raw)
+            try:
+                quantize_pack_glb(tmp_path, out_path, strip_trademark_nodes=True, meshopt_compress=True)
+            finally:
+                tmp_path.unlink(missing_ok=True)
+            packed = out_path.read_bytes()
+            return {"bytes": len(packed), "sha256": hashlib.sha256(packed).hexdigest()}
         out_path.write_bytes(raw)
         return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
 

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import type { WeaponPoseState } from './weapon.js';
 
 const operatorGlbURL = new URL(
@@ -116,13 +118,41 @@ export type TacticalGlbInfo = {
   beaconLoaded: boolean;
 };
 
+type OperatorRigCache = {
+  hips: THREE.Object3D;
+  spine: THREE.Object3D;
+  neck: THREE.Object3D;
+  lUpLeg: THREE.Object3D;
+  lLeg: THREE.Object3D;
+  lFoot: THREE.Object3D;
+  rUpLeg: THREE.Object3D;
+  rLeg: THREE.Object3D;
+  rFoot: THREE.Object3D;
+  hipsBindY: number;
+  hipsBindZ: number;
+  crouchHipsY: number;
+  crouchHipsZ: number;
+  thThigh: number;
+  thShin: number;
+  thFoot: number;
+};
+
+function setQuatRx(obj: THREE.Object3D, angle: number): void {
+  const half = angle * 0.5;
+  obj.quaternion.set(Math.sin(half), 0, 0, Math.cos(half));
+}
+
+function setQuatRy(obj: THREE.Object3D, angle: number): void {
+  const half = angle * 0.5;
+  obj.quaternion.set(0, Math.sin(half), 0, Math.cos(half));
+}
+
 export class TacticalGlbAssets {
   private disposed = false;
   private state: TacticalGlbInfo['state'] = 'idle';
-  private friendlyTemplate: THREE.Group | null = null;
-  private enemyTemplate: THREE.Group | null = null;
-  private friendlyCrouchTemplate: THREE.Group | null = null;
-  private enemyCrouchTemplate: THREE.Group | null = null;
+  private operatorSceneTemplate: THREE.Group | null = null;
+  private friendlyTemplate: THREE.Object3D | null = null;
+  private enemyTemplate: THREE.Object3D | null = null;
   private operatorTriangles = 0;
 
   private fpRigRoot: THREE.Group | null = null;
@@ -208,6 +238,7 @@ export class TacticalGlbAssets {
     }
     this.state = 'loading';
     const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder);
     const aniso = Math.max(1, Math.min(8, maxAnisotropy || 4));
 
     try {
@@ -224,16 +255,13 @@ export class TacticalGlbAssets {
       this.trackSceneResources(opGltf.scene, aniso, false);
       this.trackSceneResources(fpGltf.scene, aniso, true);
 
-      // 1. Extract sculpted Friendly & Enemy Tactical Operator templates (standing + true bent-knee crouch)
+      // 1. Extract dynamic glTF skinned Friendly & Enemy Tactical Operator templates (Mixamo humanoid skeleton)
       const friendlyNode = opGltf.scene.getObjectByName('OperatorFriendly');
       const enemyNode = opGltf.scene.getObjectByName('OperatorEnemy');
-      const friendlyCrouchNode = opGltf.scene.getObjectByName('OperatorFriendlyCrouch');
-      const enemyCrouchNode = opGltf.scene.getObjectByName('OperatorEnemyCrouch');
       if (friendlyNode && enemyNode) {
-        this.friendlyTemplate = friendlyNode as THREE.Group;
-        this.enemyTemplate = enemyNode as THREE.Group;
-        this.friendlyCrouchTemplate = (friendlyCrouchNode as THREE.Group | undefined) ?? null;
-        this.enemyCrouchTemplate = (enemyCrouchNode as THREE.Group | undefined) ?? null;
+        this.operatorSceneTemplate = opGltf.scene;
+        this.friendlyTemplate = friendlyNode;
+        this.enemyTemplate = enemyNode;
         let tris = 0;
         const prepOpGroup = (grp: THREE.Object3D | null, countTris: boolean) => {
           grp?.traverse(obj => {
@@ -255,8 +283,6 @@ export class TacticalGlbAssets {
         };
         prepOpGroup(this.friendlyTemplate, true);
         prepOpGroup(this.enemyTemplate, false);
-        prepOpGroup(this.friendlyCrouchTemplate, false);
-        prepOpGroup(this.enemyCrouchTemplate, false);
         this.operatorTriangles = Math.round(tris);
       }
 
@@ -309,11 +335,11 @@ export class TacticalGlbAssets {
           this.fpSupportGripOffset = [Number(go[0]), Number(go[1]), Number(go[2])];
         }
       }
-      const muz = rigRoot.getObjectByName('rx24-muzzle');
+      const muz = rigRoot.getObjectByName('Muzzle_Socket') ?? rigRoot.getObjectByName('rx24-muzzle');
       if (muz) {
         this.fpMuzzle = [muz.position.x, muz.position.y, muz.position.z];
       }
-      const holoAnchor = rigRoot.getObjectByName('rx24-holo-aperture');
+      const holoAnchor = rigRoot.getObjectByName('rx24-holo-aperture') ?? rigRoot.getObjectByName('Sight_Aim_Socket');
       if (holoAnchor) {
         const ws = holoAnchor.userData?.windowSize;
         const w = Array.isArray(ws) ? Number(ws[0]) : 0.048;
@@ -367,93 +393,126 @@ export class TacticalGlbAssets {
     }
   }
 
-  /** Instantiates a zero-duplication shared-geometry sculpted Tactical Operator Group (standing + true bent-knee crouch). */
+  /** Instantiates a GPU-skinned shared-geometry Tactical Operator via SkeletonUtils.clone(). */
   createOperatorInstance(friendly: boolean): THREE.Group | null {
-    const tpl = friendly ? this.friendlyTemplate : this.enemyTemplate;
-    const crouchTpl = friendly ? this.friendlyCrouchTemplate : this.enemyCrouchTemplate;
-    if (!tpl) return null;
-    const group = new THREE.Group();
+    if (!this.operatorSceneTemplate) return null;
+    const group = SkeletonUtils.clone(this.operatorSceneTemplate) as THREE.Group;
     group.rotation.order = 'YXZ';
 
-    const standGroup = new THREE.Group();
-    let leftLeg: THREE.Mesh | null = null;
-    let rightLeg: THREE.Mesh | null = null;
-    tpl.traverse(node => {
+    const dropNode = group.getObjectByName(friendly ? 'OperatorEnemy' : 'OperatorFriendly');
+    dropNode?.parent?.remove(dropNode);
+
+    group.traverse(node => {
       if (node instanceof THREE.Mesh) {
-        const clone = new THREE.Mesh(node.geometry, node.material);
-        clone.castShadow = true;
-        clone.receiveShadow = true;
-        clone.position.copy(node.position);
-        clone.quaternion.copy(node.quaternion);
-        clone.scale.copy(node.scale);
-        const role = node.userData?.role;
-        if (role === 'left-leg') leftLeg = clone;
-        else if (role === 'right-leg') rightLeg = clone;
-        standGroup.add(clone);
+        node.castShadow = true;
+        node.receiveShadow = true;
+        node.frustumCulled = false;
       }
     });
-    group.add(standGroup);
 
-    let crouchGroup: THREE.Group | null = null;
-    if (crouchTpl) {
-      crouchGroup = new THREE.Group();
-      crouchGroup.visible = false;
-      crouchTpl.traverse(node => {
-        if (node instanceof THREE.Mesh) {
-          const clone = new THREE.Mesh(node.geometry, node.material);
-          clone.castShadow = true;
-          clone.receiveShadow = true;
-          clone.position.copy(node.position);
-          clone.quaternion.copy(node.quaternion);
-          clone.scale.copy(node.scale);
-          crouchGroup!.add(clone);
-        }
-      });
-      group.add(crouchGroup);
+    const arm = group.getObjectByName('OperatorArmature');
+    const hips = group.getObjectByName('mixamorigHips') ?? group.getObjectByName('mixamorig:Hips');
+    const spine = group.getObjectByName('mixamorigSpine') ?? group.getObjectByName('mixamorig:Spine');
+    const neck = group.getObjectByName('mixamorigNeck') ?? group.getObjectByName('mixamorig:Neck');
+    const lUpLeg = group.getObjectByName('mixamorigLeftUpLeg') ?? group.getObjectByName('mixamorig:LeftUpLeg');
+    const lLeg = group.getObjectByName('mixamorigLeftLeg') ?? group.getObjectByName('mixamorig:LeftLeg');
+    const lFoot = group.getObjectByName('mixamorigLeftFoot') ?? group.getObjectByName('mixamorig:LeftFoot');
+    const rUpLeg = group.getObjectByName('mixamorigRightUpLeg') ?? group.getObjectByName('mixamorig:RightUpLeg');
+    const rLeg = group.getObjectByName('mixamorigRightLeg') ?? group.getObjectByName('mixamorig:RightLeg');
+    const rFoot = group.getObjectByName('mixamorigRightFoot') ?? group.getObjectByName('mixamorig:RightFoot');
+
+    if (hips && spine && neck && lUpLeg && lLeg && lFoot && rUpLeg && rLeg && rFoot) {
+      const ud = arm?.userData ?? {};
+      const angles = Array.isArray(ud.crouchAngles) ? ud.crouchAngles : [0.94, -1.60, 0.66];
+      const rig: OperatorRigCache = {
+        hips,
+        spine,
+        neck,
+        lUpLeg,
+        lLeg,
+        lFoot,
+        rUpLeg,
+        rLeg,
+        rFoot,
+        hipsBindY: typeof ud.hipsBindY === 'number' ? ud.hipsBindY : hips.position.y,
+        hipsBindZ: typeof ud.hipsBindZ === 'number' ? ud.hipsBindZ : hips.position.z,
+        crouchHipsY: typeof ud.crouchHipsY === 'number' ? ud.crouchHipsY : hips.position.y - 0.28,
+        crouchHipsZ: typeof ud.crouchHipsZ === 'number' ? ud.crouchHipsZ : hips.position.z + 0.045,
+        thThigh: Number(angles[0] ?? 0.94),
+        thShin: Number(angles[1] ?? -1.60),
+        thFoot: Number(angles[2] ?? 0.66),
+      };
+      group.userData.rig = rig;
     }
 
     group.userData.friendly = friendly;
     group.userData.isSculptedGlb = true;
-    group.userData.standGroup = standGroup;
-    group.userData.crouchGroup = crouchGroup;
-    group.userData.leftLeg = leftLeg;
-    group.userData.rightLeg = rightLeg;
     return group;
   }
 
-  /** Zero-allocation stance & bipedal stride articulation (eliminates scale.y=0.65 accordion squash & sliding statues). */
+  /** Zero-allocation GPU-skinned Mixamo humanoid stance & bipedal stride articulation. */
   updateOperatorPose(model: THREE.Object3D, crouch: boolean, moving: boolean, stridePhase: number): void {
-    const standGroup = model.userData.standGroup as THREE.Group | undefined;
-    const crouchGroup = model.userData.crouchGroup as THREE.Group | null | undefined;
-    const leftLeg = model.userData.leftLeg as THREE.Mesh | null | undefined;
-    const rightLeg = model.userData.rightLeg as THREE.Mesh | null | undefined;
-    if (standGroup && crouchGroup) {
-      standGroup.visible = !crouch;
-      crouchGroup.visible = crouch;
-      model.scale.set(1, 1, 1);
-    } else {
-      model.scale.set(1, crouch ? 0.65 : 1, 1);
+    const rig = model.userData.rig as OperatorRigCache | undefined;
+    model.scale.set(1, 1, 1);
+    if (!rig) return;
+
+    if (crouch) {
+      const sw = moving ? Math.sin(stridePhase) * 0.18 : 0;
+      const bob = moving ? Math.abs(Math.sin(stridePhase)) * 0.014 : 0;
+      rig.hips.position.set(0, rig.crouchHipsY - bob, rig.crouchHipsZ);
+      setQuatRx(rig.spine, -0.12);
+      setQuatRx(rig.neck, 0.12);
+      const lt = rig.thThigh + sw;
+      const ls = rig.thShin - sw * 0.5;
+      const rt = rig.thThigh - sw;
+      const rs = rig.thShin + sw * 0.5;
+      setQuatRx(rig.lUpLeg, lt);
+      setQuatRx(rig.lLeg, ls);
+      setQuatRx(rig.lFoot, -(lt + ls));
+      setQuatRx(rig.rUpLeg, rt);
+      setQuatRx(rig.rLeg, rs);
+      setQuatRx(rig.rFoot, -(rt + rs));
+      return;
     }
-    if (leftLeg && rightLeg) {
-      const swing = !crouch && moving ? Math.sin(stridePhase) * 0.44 : 0;
-      leftLeg.rotation.x = swing;
-      rightLeg.rotation.x = -swing;
+
+    if (moving) {
+      const s = Math.sin(stridePhase);
+      const c = Math.cos(stridePhase);
+      rig.hips.position.set(0, rig.hipsBindY - Math.abs(s) * 0.024, rig.hipsBindZ);
+      setQuatRy(rig.spine, -s * 0.055);
+      setQuatRy(rig.neck, s * 0.055);
+      const lt = s * 0.44;
+      const lk = -0.10 - Math.max(0, -c) * 0.36;
+      const rt = -s * 0.44;
+      const rk = -0.10 - Math.max(0, c) * 0.36;
+      setQuatRx(rig.lUpLeg, lt);
+      setQuatRx(rig.lLeg, lk);
+      setQuatRx(rig.lFoot, -0.35 * (lt + lk));
+      setQuatRx(rig.rUpLeg, rt);
+      setQuatRx(rig.rLeg, rk);
+      setQuatRx(rig.rFoot, -0.35 * (rt + rk));
+      return;
     }
+
+    rig.hips.position.set(0, rig.hipsBindY, rig.hipsBindZ);
+    rig.spine.quaternion.set(0, 0, 0, 1);
+    rig.neck.quaternion.set(0, 0, 0, 1);
+    rig.lUpLeg.quaternion.set(0, 0, 0, 1);
+    rig.lLeg.quaternion.set(0, 0, 0, 1);
+    rig.lFoot.quaternion.set(0, 0, 0, 1);
+    rig.rUpLeg.quaternion.set(0, 0, 0, 1);
+    rig.rLeg.quaternion.set(0, 0, 0, 1);
+    rig.rFoot.quaternion.set(0, 0, 0, 1);
   }
 
   /** Instantiates a shared-geometry sculpted Relay Transponder Beacon to replace the 2-box bomb. */
   createBeaconInstance(): THREE.Group | null {
     if (!this.beaconTemplate) return null;
-    const group = new THREE.Group();
-    this.beaconTemplate.traverse(node => {
+    const group = this.beaconTemplate.clone(true);
+    group.traverse(node => {
       if (node instanceof THREE.Mesh) {
-        const clone = new THREE.Mesh(node.geometry, node.material);
-        clone.castShadow = true;
-        clone.receiveShadow = true;
-        clone.position.copy(node.position);
-        clone.quaternion.copy(node.quaternion);
-        clone.scale.copy(node.scale);
-        group.add(clone);
+        node.castShadow = true;
+        node.receiveShadow = true;
       }
     });
     return group;
@@ -574,10 +633,9 @@ export class TacticalGlbAssets {
     this.fpRigRoot = null;
     this.fpSidearmRoot?.removeFromParent();
     this.fpSidearmRoot = null;
+    this.operatorSceneTemplate = null;
     this.friendlyTemplate = null;
     this.enemyTemplate = null;
-    this.friendlyCrouchTemplate = null;
-    this.enemyCrouchTemplate = null;
     this.beaconTemplate = null;
     this.fpFlashMaterials.length = 0;
     for (const g of this.ownedGeometries) g.dispose();

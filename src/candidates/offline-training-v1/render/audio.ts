@@ -841,6 +841,11 @@ export class Soundscape {
     const filterNode = typeof c.createBiquadFilter === 'function' ? c.createBiquadFilter() : null;
 
     source.buffer = buffer;
+    if (source.playbackRate) {
+      const slot = ((this.nextOrder * 3 + 1) % 5) - 2; // coprime shuffle in {-2,-1,0,1,2}
+      const jitter = candidate.cue === 'step' ? 0.018 : (candidate.cue === 'shot' || candidate.cue.startsWith('reload')) ? 0.009 : 0.004;
+      source.playbackRate.value = 1 + slot * jitter;
+    }
     gainNode.gain.value = candidate.baseGain;
     if (filterNode) {
       filterNode.type = 'lowpass';

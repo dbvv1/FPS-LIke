@@ -41,7 +41,7 @@ const CUE_DURATION: Readonly<Record<Cue, number>> = Object.freeze({
   'recon-pulse': 0.24,
 });
 
-// Original synthesis recipe: filtered transient + body + mechanical/tactical tail. No recordings/assets.
+// Layered physical foley synthesis: multi-band transient + resonant body + mechanical/courtyard tail.
 export function synthesize(cue: Cue, weapon: WeaponId, rate: number) {
   const duration = CUE_DURATION[cue];
   const samples = new Float32Array(Math.ceil(rate * duration));
@@ -53,32 +53,68 @@ export function synthesize(cue: Cue, weapon: WeaponId, rate: number) {
     const noise = (seed >>> 0) / 0x80000000 - 1;
     low += 0.09 * (noise - low);
     band += 0.32 * (noise - band);
-    air += 0.62 * (noise - air);
+    air += 0.68 * (noise - air);
+    const grit = air - band;
     let value = 0;
     if (cue === 'shot') {
-      const pitch = pistol ? 175 : 125;
+      const pitch = pistol ? 178 : 124;
+      const snap = grit * Math.exp(-t / 0.0032) * 0.95;
       const crack = (noise - band) * Math.exp(-t / (pistol ? 0.010 : 0.014));
-      const body = Math.sin(2 * Math.PI * (pitch * t - 80 * t * t)) * Math.exp(-t / 0.048);
-      const tail = (band - low) * Math.exp(-t / 0.065);
-      const mechanism = t > 0.033 ? (noise - low) * Math.exp(-(t - 0.033) / 0.008) * 0.18 : 0;
-      value = 0.7 * crack + 0.48 * body + 0.32 * tail + mechanism;
+      const body = (
+        Math.sin(2 * Math.PI * (pitch * t - 82 * t * t))
+        + 0.22 * Math.sin(2 * Math.PI * (pitch * 2.35 * t))
+      ) * Math.exp(-t / 0.048);
+      const tail = (band - low) * Math.exp(-t / 0.068);
+      const boltClack = t > 0.033
+        ? (
+          (noise - low) * Math.exp(-(t - 0.033) / 0.007) * 0.22
+          + Math.sin(2 * Math.PI * 1940 * (t - 0.033)) * Math.exp(-(t - 0.033) / 0.009) * 0.11
+        )
+        : 0;
+      const yardSlap = t > 0.058 ? (band - low) * Math.exp(-(t - 0.058) / 0.052) * 0.18 : 0;
+      value = snap + 0.68 * crack + 0.50 * body + 0.30 * tail + boltClack + yardSlap;
     } else if (cue === 'step') {
-      value = low * Math.exp(-t / 0.022) * 2 + Math.sin(2 * Math.PI * 80 * t) * Math.exp(-t / 0.015) * 0.2;
+      // Boot heel stone-paver grit + weighted sole thud + tactical Cordura gear rustle
+      const heelGrit = grit * Math.exp(-t / 0.0055) * 0.68;
+      const soleThud = low * Math.exp(-t / 0.022) * 1.85 + Math.sin(2 * Math.PI * (92 * t - 180 * t * t)) * Math.exp(-t / 0.016) * 0.34;
+      const kitRustle = t > 0.014 ? (band - low) * Math.exp(-(t - 0.014) / 0.024) * 0.26 : 0;
+      value = heelGrit + soleThud + kitRustle;
     } else if (cue === 'hit' || cue === 'head' || cue === 'kill') {
-      const pitch = cue === 'hit' ? 1000 : cue === 'head' ? 1600 : 750;
-      value = (Math.sin(2 * Math.PI * pitch * t) + 0.25 * Math.sin(2 * Math.PI * pitch * 1.5 * t)) * Math.exp(-t / (cue === 'kill' ? 0.065 : 0.023)) * 0.5;
-      if (cue === 'kill' && t > 0.065) value += 0.4 * Math.sin(2 * Math.PI * 1125 * (t - 0.065)) * Math.exp(-(t - 0.065) / 0.055);
+      const pitch = cue === 'hit' ? 980 : cue === 'head' ? 1640 : 760;
+      const armorImpact = (cue === 'head' ? grit : (band - low)) * Math.exp(-t / 0.006) * (cue === 'head' ? 0.52 : 0.38);
+      const bell = (
+        Math.sin(2 * Math.PI * pitch * t)
+        + 0.28 * Math.sin(2 * Math.PI * pitch * 1.52 * t)
+      ) * Math.exp(-t / (cue === 'kill' ? 0.065 : 0.025)) * 0.52;
+      const confirm = cue === 'kill' && t > 0.062
+        ? (
+          0.42 * Math.sin(2 * Math.PI * 1140 * (t - 0.062)) * Math.exp(-(t - 0.062) / 0.058)
+          + 0.20 * Math.sin(2 * Math.PI * 185 * (t - 0.062)) * Math.exp(-(t - 0.062) / 0.042)
+        )
+        : 0;
+      value = armorImpact + bell + confirm;
     } else if (cue === 'hurt') {
-      const drop = 148 * t - 260 * t * t;
-      value = Math.sin(2 * Math.PI * drop) * Math.exp(-t / 0.045) * 0.65 + (band - low) * Math.exp(-t / 0.018) * 0.45;
+      const drop = 152 * t - 270 * t * t;
+      value = Math.sin(2 * Math.PI * drop) * Math.exp(-t / 0.046) * 0.68 + (band - low) * Math.exp(-t / 0.018) * 0.48;
     } else if (cue === 'plant') {
-      value = Math.sin(2 * Math.PI * 660 * t) * Math.exp(-t / 0.07) * 0.5;
+      // Pelican latch mechanical clamp + transponder arming harmonic
+      const latch = (grit * 0.55 + (band - low) * 0.45) * Math.exp(-t / 0.009) * 0.62;
+      const servo = Math.sin(2 * Math.PI * (640 * t + 280 * t * t)) * Math.exp(-t / 0.072) * 0.48;
+      const lock = t > 0.085 ? Math.sin(2 * Math.PI * 1280 * (t - 0.085)) * Math.exp(-(t - 0.085) / 0.038) * 0.34 : 0;
+      value = latch + servo + lock;
     } else if (cue === 'defuse') {
+      const clamp = grit * Math.exp(-t / 0.008) * 0.44;
       const first = Math.sin(2 * Math.PI * 880 * t) * Math.exp(-t / 0.055) * 0.45;
-      const second = t > 0.075 ? Math.sin(2 * Math.PI * 1320 * (t - 0.075)) * Math.exp(-(t - 0.075) / 0.06) * 0.48 : 0;
-      value = first + second;
+      const second = t > 0.075
+        ? (
+          Math.sin(2 * Math.PI * 1320 * (t - 0.075))
+          + 0.24 * Math.sin(2 * Math.PI * 1980 * (t - 0.075))
+        ) * Math.exp(-(t - 0.075) / 0.062) * 0.48
+        : 0;
+      value = clamp + first + second;
     } else if (cue === 'beacon-tick') {
-      value = (Math.sin(2 * Math.PI * 1480 * t) + 0.3 * Math.sin(2 * Math.PI * 2960 * t)) * Math.exp(-t / 0.018) * 0.55;
+      const click = grit * Math.exp(-t / 0.003) * 0.24;
+      value = click + (Math.sin(2 * Math.PI * 1480 * t) + 0.32 * Math.sin(2 * Math.PI * 2960 * t)) * Math.exp(-t / 0.018) * 0.55;
     } else if (cue === 'round-end') {
       const lead = Math.sin(2 * Math.PI * 520 * t) * Math.exp(-t / 0.085) * 0.42;
       const fifth = t > 0.08 ? (Math.sin(2 * Math.PI * 780 * (t - 0.08)) + 0.22 * Math.sin(2 * Math.PI * 1040 * (t - 0.08))) * Math.exp(-(t - 0.08) / 0.085) * 0.45 : 0;
@@ -97,23 +133,33 @@ export function synthesize(cue: Cue, weapon: WeaponId, rate: number) {
       const echo = t > 0.06 ? Math.sin(2 * Math.PI * 1380 * (t - 0.06)) * Math.exp(-(t - 0.06) / 0.07) * 0.22 : 0;
       value = ping + echo;
     } else if (cue === 'reload-out') {
-      const pitch = pistol ? 360 : 320;
-      const catchClick = (noise - band) * Math.exp(-t / 0.006) * 0.58;
-      const slideOut = (band - low) * Math.exp(-t / 0.028) * 0.35 + Math.sin(2 * Math.PI * (pitch * t - 95 * t * t)) * Math.exp(-t / 0.024) * 0.32;
-      value = catchClick + slideOut;
+      const pitch = pistol ? 370 : 325;
+      const catchDetent = (grit * 0.65 + Math.sin(2 * Math.PI * 2380 * t) * 0.35) * Math.exp(-t / 0.0055) * 0.62;
+      const slideOut = (band - low) * Math.exp(-t / 0.030) * 0.38 + Math.sin(2 * Math.PI * (pitch * t - 98 * t * t)) * Math.exp(-t / 0.025) * 0.34;
+      value = catchDetent + slideOut;
     } else if (cue === 'reload-in') {
-      const pitch = pistol ? 510 : 470;
-      const seatThud = (noise - low) * Math.exp(-t / 0.008) * 0.55 + Math.sin(2 * Math.PI * pitch * t) * Math.exp(-t / 0.022) * 0.34;
-      const latchLock = t > 0.028 ? ((noise - band) * Math.exp(-(t - 0.028) / 0.005) * 0.45 + Math.sin(2 * Math.PI * (pitch * 1.45) * (t - 0.028)) * Math.exp(-(t - 0.028) / 0.012) * 0.24) : 0;
-      value = seatThud + latchLock;
+      const pitch = pistol ? 515 : 465;
+      const seatSlap = (noise - low) * Math.exp(-t / 0.0085) * 0.58 + Math.sin(2 * Math.PI * pitch * t) * Math.exp(-t / 0.022) * 0.36;
+      const latchLock = t > 0.028
+        ? (
+          grit * Math.exp(-(t - 0.028) / 0.0045) * 0.50
+          + Math.sin(2 * Math.PI * (pitch * 1.52) * (t - 0.028)) * Math.exp(-(t - 0.028) / 0.013) * 0.28
+        )
+        : 0;
+      value = seatSlap + latchLock;
     } else if (cue === 'reload-bolt' || cue === 'bolt') {
-      const pitch = (pistol ? 740 : 680) + (cue === 'reload-bolt' ? 20 : 0);
-      const draw = (noise - low) * Math.exp(-t / 0.009) * 0.56 + Math.sin(2 * Math.PI * pitch * t) * Math.exp(-t / 0.020) * 0.28;
-      const slam = t > 0.038 ? ((noise - low) * Math.exp(-(t - 0.038) / 0.009) * 0.52 + Math.sin(2 * Math.PI * (pitch * 1.18) * (t - 0.038)) * Math.exp(-(t - 0.038) / 0.016) * 0.26) : 0;
-      value = draw + slam;
+      const pitch = (pistol ? 745 : 685) + (cue === 'reload-bolt' ? 22 : 0);
+      const springDraw = (noise - low) * Math.exp(-t / 0.009) * 0.56 + Math.sin(2 * Math.PI * pitch * t) * Math.exp(-t / 0.020) * 0.28;
+      const lugSlam = t > 0.038
+        ? (
+          (noise - low) * Math.exp(-(t - 0.038) / 0.0085) * 0.54
+          + Math.sin(2 * Math.PI * 1840 * (t - 0.038)) * Math.exp(-(t - 0.038) / 0.015) * 0.26
+        )
+        : 0;
+      value = springDraw + lugSlam;
     } else {
       const pitch = pistol ? 585 : 525;
-      value = low * Math.exp(-t / 0.018) * 0.95 + (band - low) * Math.exp(-t / 0.010) * 0.35 + Math.sin(2 * Math.PI * pitch * t) * Math.exp(-t / 0.016) * 0.22;
+      value = low * Math.exp(-t / 0.018) * 0.95 + (band - low) * Math.exp(-t / 0.011) * 0.38 + Math.sin(2 * Math.PI * pitch * t) * Math.exp(-t / 0.016) * 0.24;
     }
     // Short attack avoids a DC edge; tail reaches silence rather than hard truncation.
     value *= Math.min(1, t / 0.0008) * Math.min(1, Math.max(0, duration - t) / 0.008);
