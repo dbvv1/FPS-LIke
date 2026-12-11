@@ -219,10 +219,12 @@ class DressingBuilder {
       for (let x = 0; x < size; x += 64) context.fillRect(x, 0, 3, size);
     });
     this.trainingPaint = this.material(new THREE.MeshStandardMaterial({ map: paintMap, roughness: .6, metalness: .22 }));
+    this.trainingPaint.userData.pbrRole = 'metal';
 
     // Painted service steel, stronger galvanising on the shutters, and warm
     // hazard paint. These three read apart from the galvanised canopy frame.
     this.painted = this.material(new THREE.MeshStandardMaterial({ map: metalMap, color: 0xb4beb6, roughness: .58, metalness: .16 }));
+    this.painted.userData.pbrRole = 'trim';
     this.shutter = this.material(new THREE.MeshStandardMaterial({ map: metalMap, color: 0xf1f3ee, roughness: .48, metalness: .42 }));
     this.shutter.userData.pbrRole = 'shutter';
     this.hazard = this.material(new THREE.MeshStandardMaterial({ color: 0xbd7c3d, roughness: .74, metalness: .16 }));
@@ -612,78 +614,86 @@ class DressingBuilder {
   /** Perimeter architectural relief: cornice copings, recessed brick clerestory louver bays, deep pilasters, conduits & botanical planters.
    *  Strictly respects DRESSING_WALL_MARGIN (<= 0.35m below 1.8m) so zero phantom cover enters playable lanes. */
   private perimeterArchitecture() {
-    // East & West perimeter walls: symmetric deep concrete pilasters, recessed industrial brick clerestory louver bays, cornices & dual steel conduits
+    // East & West perimeter walls (inner faces at x = +-13.0): deep proud 3D concrete pilasters, recessed kiln-brick clerestory louver bays, overhanging cornices & proud dual galvanized steel conduits
     for (const side of [1, -1] as const) {
-      const wFace = side * 12.82;
-      this.box(1.24, .22, 36.8, this.concrete, side * 13.40, 4.08, 0, 1.5);
-      this.box(.24, .26, 36.8, this.trim, side * 12.82, 3.90, 0, 1.4);
-      for (const cy of [2.42, 3.38]) {
-        this.strut(this.point(side * 12.84, cy, -17.0), this.point(side * 12.84, cy, 17.0), .042, this.metal, 6);
+      this.box(1.36, .24, 36.8, this.concrete, side * 13.34, 4.08, 0, 1.5);
+      this.box(.34, .28, 36.8, this.trim, side * 12.74, 3.88, 0, 1.4);
+      for (const cy of [2.36, 3.36]) {
+        this.strut(this.point(side * 12.74, cy, -17.2), this.point(side * 12.74, cy, 17.2), .058, this.metal, 6);
+        for (let cz = -15.0; cz <= 15.0; cz += 3.0) {
+          this.box(.16, .14, .12, this.dark, side * 12.82, cy, cz, .6);
+        }
       }
       const pilasterZs = side > 0 ? [-15.2, -10.2, -5.2, -.2, 4.8, 9.8, 14.8] : [-15.2, -10.2, -5.2, -.2];
       for (const pz of pilasterZs) {
-        this.box(.26, 3.96, .62, this.concrete, side * 12.86, 1.98, pz, 1.35);
-        this.box(.34, .14, .74, this.concrete, side * 12.82, .07, pz, 1.2);
-        this.box(.38, .34, .76, this.trim, side * 12.78, 3.74, pz, 1.1);
-        this.box(.14, .46, .18, this.metal, side * 12.80, 2.42, pz + 2.3, .8);
+        this.box(.32, 3.96, .68, this.concrete, side * 12.84, 1.98, pz, 1.35);
+        this.box(.33, .18, .80, this.concrete, side * 12.84, .09, pz, 1.2);
+        this.box(.44, .36, .84, this.trim, side * 12.72, 3.74, pz, 1.1);
+        this.box(.22, .52, .24, this.metal, side * 12.76, 2.36, pz + 2.3, .8);
       }
       const bayZs = side > 0 ? [-12.7, -7.7, -2.7, 2.3, 7.3, 12.3] : [-12.7, -7.7, -2.7];
       for (const bz of bayZs) {
-        this.box(.24, 1.48, 4.1, this.brick, side * 12.86, 2.86, bz, 1.25);
-        this.box(.26, .74, 2.8, this.dark, side * 12.83, 2.88, bz, 1.0);
-        this.box(.30, .10, 2.96, this.metal, side * 12.80, 3.28, bz, 1.0);
-        this.box(.30, .10, 2.96, this.metal, side * 12.80, 2.48, bz, 1.0);
+        this.box(.30, 1.52, 4.1, this.brick, side * 12.84, 2.86, bz, 1.25);
+        this.box(.32, .78, 2.84, this.dark, side * 12.80, 2.88, bz, 1.0);
+        this.box(.42, .12, 3.06, this.metal, side * 12.72, 3.30, bz, 1.0);
+        this.box(.40, .12, 3.06, this.concrete, side * 12.73, 2.46, bz, 1.0);
         for (let s = 0; s < 4; s++) {
-          this.box(.27, .055, 2.72, this.shutter, side * 12.82, 2.60 + s * .17, bz, 1.2);
+          this.box(.34, .06, 2.76, this.shutter, side * 12.78, 2.60 + s * .17, bz, 1.2);
         }
       }
     }
 
     // South wall cornice overhang, structural brick spandrels + recessed blast shutter bay
-    this.box(25.9, .22, 1.22, this.concrete, 0, 4.08, -18.42, 1.5);
-    this.box(25.8, .24, .22, this.trim, 0, 3.88, -17.84, 1.4);
+    this.box(25.9, .24, 1.30, this.concrete, 0, 4.08, -18.38, 1.5);
+    this.box(25.8, .26, .32, this.trim, 0, 3.88, -17.76, 1.4);
     for (const px of [-9.2, -3.6, 3.6, 9.2]) {
-      this.box(.58, 3.96, .28, this.concrete, px, 1.98, -17.84, 1.35);
-      this.box(.68, .26, .32, this.concrete, px, .13, -17.82, 1.2);
+      this.box(.64, 3.96, .32, this.concrete, px, 1.98, -17.84, 1.35);
+      this.box(.74, .28, .33, this.concrete, px, .14, -17.84, 1.2);
     }
     for (const bx of [-6.4, 6.4]) {
-      this.box(4.6, 1.35, .22, this.brick, bx, 2.92, -17.86, 1.25);
+      this.box(4.6, 1.38, .30, this.brick, bx, 2.92, -17.84, 1.25);
     }
-    this.box(3.4, .20, .28, this.metal, 0, 2.74, -17.84, 1.0);
+    this.box(3.4, .22, .34, this.metal, 0, 2.74, -17.80, 1.0);
     for (let i = 0; i < 14; i++) {
-      this.box(3.1, .095, .06, this.shutter, 0, .28 + i * .165, -17.88, 1.3);
+      this.box(3.1, .095, .08, this.shutter, 0, .28 + i * .165, -17.85, 1.3);
     }
 
-    // Left & Right lane divider brick clerestory spandrels, recessed vents, coping caps & steel corner armor guards
+    // Left & Right lane divider (faces at dx +- 0.60) deep brick clerestory bays, twin galvanized conduits, coping caps & steel corner armor
     for (const dx of [-4, 4]) {
-      this.box(1.38, .14, 16.18, this.concrete, dx, 3.45, -1, 1.5);
-      this.box(1.44, .08, 16.22, this.trim, dx, 3.36, -1, 1.4);
+      this.box(1.46, .16, 16.24, this.concrete, dx, 3.46, -1, 1.5);
+      this.box(1.54, .10, 16.30, this.trim, dx, 3.36, -1, 1.4);
       for (const faceSide of [-1, 1] as const) {
-        const fx = dx + faceSide * 0.56;
+        const fx = dx + faceSide * 0.64;
+        this.strut(this.point(dx + faceSide * 0.67, 2.22, -8.6), this.point(dx + faceSide * 0.67, 2.22, 6.6), .046, this.metal, 6);
+        for (const cz of [-7.5, -4.0, -0.5, 3.0, 6.0]) {
+          this.box(.12, .11, .10, this.dark, dx + faceSide * 0.64, 2.22, cz, .6);
+        }
         for (const bz of [-6.4, 3.8]) {
-          this.box(.14, .96, 3.4, this.brick, fx, 2.78, bz, 1.25);
-          this.box(.17, .42, 2.2, this.dark, fx + faceSide * 0.01, 2.80, bz, 1.0);
-          this.box(.20, .07, 2.36, this.metal, fx + faceSide * 0.02, 3.04, bz, 1.0);
-          this.box(.20, .07, 2.36, this.metal, fx + faceSide * 0.02, 2.56, bz, 1.0);
+          this.box(.20, 1.02, 3.4, this.brick, fx, 2.78, bz, 1.25);
+          this.box(.23, .46, 2.24, this.dark, fx + faceSide * 0.02, 2.80, bz, 1.0);
+          this.box(.30, .09, 2.44, this.metal, fx + faceSide * 0.05, 3.06, bz, 1.0);
+          this.box(.28, .09, 2.44, this.concrete, fx + faceSide * 0.04, 2.54, bz, 1.0);
           for (let s = 0; s < 3; s++) {
-            this.box(.18, .045, 2.14, this.shutter, fx + faceSide * 0.015, 2.66 + s * .13, bz, 1.2);
+            this.box(.24, .05, 2.16, this.shutter, fx + faceSide * 0.03, 2.66 + s * .13, bz, 1.2);
           }
         }
       }
-      for (const endZ of [-8.94, 6.94]) {
-        for (const side of [-.57, .57]) {
-          this.box(.12, 3.32, .14, this.metal, dx + side, 1.66, endZ, 1.0);
+      for (const endZ of [-8.96, 6.96]) {
+        for (const side of [-.59, .59]) {
+          this.box(.16, 3.32, .16, this.metal, dx + side, 1.66, endZ, 1.0);
         }
       }
     }
 
-    // West & East tactical cover Jersey-barrier steel coping rails, corner armor plates & tie-down brackets
+    // West & East tactical cover (half=[2.2, 1.2, 0.6]) proud Jersey-barrier steel coping rails, mid rub-rails & corner armor bumpers
     for (const [cx, cz] of [[-9.7, -2], [9.7, 1]] as const) {
-      this.box(4.50, .11, 1.30, this.coverConcrete, cx, 2.42, cz, 1.4);
-      this.box(4.54, .06, 1.34, this.metal, cx, 2.34, cz, 1.2);
-      for (const sx of [-2.18, 2.18]) {
-        for (const sz of [-.56, .56]) {
-          this.box(.12, 2.32, .12, this.metal, cx + sx, 1.16, cz + sz, 1.0);
+      this.box(4.58, .12, 1.38, this.coverConcrete, cx, 2.44, cz, 1.4);
+      this.box(4.64, .08, 1.44, this.metal, cx, 2.34, cz, 1.2);
+      this.box(4.56, .12, 1.36, this.metal, cx, 1.24, cz, 1.2);
+      this.box(1.40, .14, 1.38, this.hazard, cx, 1.24, cz, .9);
+      for (const sx of [-2.22, 2.22]) {
+        for (const sz of [-.58, .58]) {
+          this.box(.18, 2.36, .18, this.metal, cx + sx, 1.18, cz + sz, 1.0);
         }
       }
     }

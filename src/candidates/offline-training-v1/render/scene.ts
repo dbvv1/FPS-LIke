@@ -10,7 +10,7 @@ import { ArtStandards, artEnabled, type ArtSlot } from './art-standards.js';
 import { KIT, environmentEnabled, makeKitWall, kitTexture, floorPixels, kitBudget, createWallGrime, courtyardFaces, wallGrimeGeometry, wallSeamGeometry, mergeBoxSpecs } from './environment-kit.js';
 import { groundLevels, groundUV, createGroundSurface } from './ground.js';
 import { YARD, wallStrip } from './yard.js';
-import { BallisticVfx, createVolumetricSmokeMaterial, createSonarDomeMaterial, Feedback, writeUtilityVisuals, type ActorReaction, type ShotEffect, type TacticalVisuals } from './feedback.js';
+import { BallisticVfx, createSoftSmokeCloudGeometry, createSoftSmokeCloudMaterial, createSonarDomeMaterial, Feedback, writeUtilityVisuals, type ActorReaction, type ShotEffect, type TacticalVisuals } from './feedback.js';
 import { TacticalGlbAssets } from './tactical-glb-assets.js';
 import { buildTacticalOperatorGeometry } from './target.js';
 import { MAP } from '../content/map.js';
@@ -56,7 +56,7 @@ export class View {
   private feedback = new Feedback();
   private ballistics!: BallisticVfx;
   private impacts: THREE.Mesh[] = [];
-  private smokes: { group: THREE.Group; shell: THREE.Mesh<THREE.IcosahedronGeometry, THREE.ShaderMaterial>; core: THREE.Mesh<THREE.IcosahedronGeometry, THREE.ShaderMaterial> }[] = [];
+  private smokes: { group: THREE.Group; cloud: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> }[] = [];
   private recons: { group: THREE.Group; body: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>; ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>; dome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> }[] = [];
   private revealMarkers: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshBasicMaterial>[] = [];
   private smokeVeil: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> | null = null;
@@ -173,18 +173,16 @@ export class View {
       material.userData.standardDepthSafe=true;
       material.onBeforeCompile=shader=>{
         shader.uniforms.groundWear={value:groundSurface.overlay};
-        shader.vertexShader='varying vec2 vGroundWearUv;\n'+shader.vertexShader;
-        shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
-#ifdef USE_UV1
-vGroundWearUv=uv1;
-#else
-vGroundWearUv=vec2(.5);
-#endif`);
+        shader.vertexShader=`#ifndef USE_UV1\nattribute vec2 uv1;\n#endif\nvarying vec2 vGroundWearUv;\n`+shader.vertexShader;
+        shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>\nvGroundWearUv=uv1;`);
         shader.fragmentShader='uniform sampler2D groundWear; varying vec2 vGroundWearUv;\n'+shader.fragmentShader;
         shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
 #ifdef USE_MAP
+vec2 groundMacroUv=vec2(vMapUv.x*0.23-vMapUv.y*0.14,vMapUv.x*0.14+vMapUv.y*0.23)+vec2(0.41,0.19);
+vec3 groundMacroSample=texture2D(map,groundMacroUv).rgb;
+diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*(0.72+groundMacroSample*0.58),0.46);
 vec4 groundWearTexel=texture2D(groundWear,vGroundWearUv);
-diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.36);
+diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
 #endif`);
       };
       material.customProgramCacheKey=()=>'courtyard-ground-wear-v1';
@@ -343,37 +341,17 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.36);
     const group = new THREE.Group();
     group.visible = false;
     group.userData.lightingCue = true;
-    const lobeGeo = new THREE.IcosahedronGeometry(1, 3);
-    const shellMat = createVolumetricSmokeMaterial(1.18);
-    // Multi-lobe staggered cumulus bank kept strictly within 0.84m unit radius so near billows
-    // and taller crown puffs create layered depth without clipping courtyard walls.
-    const shell = new THREE.Mesh(lobeGeo, shellMat);
-    shell.position.set(0, 0.28, -0.04);
-    shell.scale.set(0.52, 0.48, 0.52);
-    const core = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.52, 3),
-      createVolumetricSmokeMaterial(1.48),
-    );
-    core.position.set(0.02, -0.04, 0.12);
-    core.scale.set(0.96, 0.80, 0.96);
-    const lobeSpecs: ReadonlyArray<readonly [readonly [number, number, number], readonly [number, number, number]]> = [
-      [[-0.34, -0.02, 0.18], [0.42, 0.38, 0.42]],
-      [[0.34, 0.10, -0.14], [0.43, 0.40, 0.43]],
-      [[-0.12, 0.26, -0.26], [0.40, 0.38, 0.40]],
-    ];
-    shell.userData.noShadow = true; core.userData.noShadow = true;
-    group.add(core, shell);
-    for (const [pos, sc] of lobeSpecs) {
-      const lobe = new THREE.Mesh(lobeGeo, shellMat);
-      lobe.position.set(pos[0], pos[1], pos[2]);
-      lobe.scale.set(sc[0], sc[1], sc[2]);
-      lobe.userData.noShadow = true;
-      group.add(lobe);
-    }
+    const cloudGeo = createSoftSmokeCloudGeometry();
+    const cloudMat = createSoftSmokeCloudMaterial();
+    const cloud = new THREE.Mesh(cloudGeo, cloudMat);
+    cloud.frustumCulled = false;
+    cloud.renderOrder = 14;
+    cloud.userData.noShadow = true;
+    group.add(cloud);
     this.scene.add(group);
-    this.geometries.add(lobeGeo); this.geometries.add(core.geometry);
-    this.materials.add(shellMat); this.materials.add(core.material);
-    this.smokes.push({ group, shell, core });
+    this.geometries.add(cloudGeo);
+    this.materials.add(cloudMat);
+    this.smokes.push({ group, cloud });
   }
   private allocateReconVisual() {
     const group = new THREE.Group();
@@ -689,7 +667,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.36);
       : weaponMuzzle(player.weapon);
     this.flash.position.set(muzzle[0], muzzle[1], muzzle[2]);
     const flashActive = this.weapon.visible && pose.flash > 0;
-    this.flash.visible = flashActive; this.flash.scale.setScalar(.55 + pose.flash * .65);
+    this.flash.visible = false;
     this.muzzleLight.position.set(muzzle[0] + 0.06, muzzle[1] + 0.10, muzzle[2] - 0.08);
     this.muzzleLight.target.position.set(muzzle[0] - 0.04, muzzle[1] - 0.16, muzzle[2] - 4.5);
     this.muzzleLight.intensity = flashActive ? pose.flash * 92.0 : 0;
@@ -809,28 +787,19 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.36);
       item.group.visible = !!s;
       if (!s) continue;
       item.group.position.set(s.center.x, s.center.y, -s.center.z);
-      item.group.scale.setScalar(Math.max(0.06, s.radius * s.scale));
-      const uniforms = item.shell.material.uniforms;
-      const coreUniforms = item.core.material.uniforms;
-      const tVal = simSeconds + s.id * 1.73;
-      uniforms['uTime']!.value = tVal;
-      uniforms['uOpacity']!.value = Math.min(0.94, s.opacity * 1.05);
-      coreUniforms['uTime']!.value = tVal * 0.92 + 0.6;
-      coreUniforms['uOpacity']!.value = Math.min(0.98, s.opacity * 1.14);
+      item.group.scale.setScalar(Math.max(0.08, s.radius * s.scale));
+      const uniforms = item.cloud.material.uniforms;
+      uniforms['uTime']!.value = simSeconds + s.id * 1.73;
+      uniforms['uOpacity']!.value = s.active ? Math.min(0.96, s.opacity * 1.10) : 0.35;
       const tint = uniforms['uTint']!.value as THREE.Vector3;
       const shade = uniforms['uShade']!.value as THREE.Vector3;
-      const cTint = coreUniforms['uTint']!.value as THREE.Vector3;
-      const cShade = coreUniforms['uShade']!.value as THREE.Vector3;
       if (s.ally) {
-        tint.set(0.89, 0.92, 0.91);
-        shade.set(0.36, 0.45, 0.50);
+        tint.set(0.88, 0.90, 0.90);
+        shade.set(0.38, 0.44, 0.49);
       } else {
-        tint.set(0.91, 0.87, 0.81);
-        shade.set(0.44, 0.40, 0.37);
+        tint.set(0.90, 0.87, 0.82);
+        shade.set(0.45, 0.41, 0.38);
       }
-      cTint.copy(tint);
-      cShade.copy(shade);
-      item.core.visible = s.active;
     }
     if (tactical.insideSmokeAlpha > 0.01) {
       if (!this.smokeVeil) {

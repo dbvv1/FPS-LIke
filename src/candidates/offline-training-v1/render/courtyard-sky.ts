@@ -66,14 +66,14 @@ void main() {
     float theta = asin(clamp(direction.y, -1.0, 1.0));
     vec2 eqUv = vec2(phi / 6.28318530718 + 0.5, theta / 3.14159265359 + 0.5);
     vec3 hdr = texture2D(uEquirectMap, eqUv).rgb;
-    // Compress ultra-bright solar core while preserving 2048x1024 cumulus cloud detail & zenith depth
-    vec3 domeCol = hdr / (vec3(1.0) + hdr * 0.20);
+    // Preserve high-frequency 2048x1024 cumulus HDR cloud structure & crisp blue sky depth
+    vec3 domeCol = hdr / (vec3(1.0) + hdr * 0.14);
     float elev = clamp(direction.y, 0.0, 1.0);
-    vec3 rayleigh = mix(vec3(0.76, 0.81, 0.85), vec3(0.22, 0.45, 0.78), pow(elev, 0.62));
-    float haze = pow(1.0 - elev, 4.2);
-    domeCol = mix(domeCol, rayleigh, 0.12 + haze * 0.24);
+    vec3 rayleigh = mix(vec3(0.76, 0.81, 0.86), vec3(0.18, 0.41, 0.76), pow(elev, 0.62));
+    float haze = pow(1.0 - elev, 5.2);
+    domeCol = mix(domeCol, rayleigh, 0.04 + haze * 0.12);
     float sunDot = max(dot(direction, normalize(uSunDirection)), 0.0);
-    domeCol += uSunColor * (pow(sunDot, 10.0) * 0.16 + pow(sunDot, 180.0) * 0.72);
+    domeCol += uSunColor * (pow(sunDot, 14.0) * 0.12 + pow(sunDot, 220.0) * 0.68);
     gl_FragColor = vec4(max(domeCol, vec3(0.0)), 1.0);
     return;
   }

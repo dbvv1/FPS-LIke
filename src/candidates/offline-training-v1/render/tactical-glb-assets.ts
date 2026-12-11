@@ -296,10 +296,21 @@ export class TacticalGlbAssets {
     if (!this.fpRigRoot) return;
     this.fpRigRoot.visible = visible;
     if (!visible) return;
+    // Counteract legacy procedural box-rifle lift/roll so sculpted receiver, EXPS3 & magwell frame cleanly during reload
+    this.fpRigRoot.position.set(
+      pose.lower * 0.045,
+      -pose.lower * 0.095,
+      pose.lower * 0.085,
+    );
+    this.fpRigRoot.rotation.set(
+      pose.lower * 0.04,
+      pose.lower * 0.14,
+      pose.lower * 0.28,
+    );
     if (this.fpMagNode) {
       this.fpMagNode.position.set(
         this.fpMagRest.x,
-        this.fpMagRest.y - pose.magazine * 0.18,
+        this.fpMagRest.y - pose.magazine * 0.15,
         this.fpMagRest.z,
       );
     }
@@ -307,13 +318,13 @@ export class TacticalGlbAssets {
       this.fpBoltNode.position.set(
         this.fpBoltRest.x,
         this.fpBoltRest.y,
-        this.fpBoltRest.z + pose.bolt * 0.065,
+        this.fpBoltRest.z + pose.bolt * 0.055,
       );
     }
     if (this.fpSupportNode) {
       this.fpSupportNode.position.set(
         this.fpSupportRest.x + pose.grasp * this.fpSupportGripOffset[0],
-        this.fpSupportRest.y + pose.grasp * this.fpSupportGripOffset[1] - pose.magazine * 0.18,
+        this.fpSupportRest.y + pose.grasp * this.fpSupportGripOffset[1] - pose.magazine * 0.15,
         this.fpSupportRest.z + pose.grasp * this.fpSupportGripOffset[2],
       );
     }

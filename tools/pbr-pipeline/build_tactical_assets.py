@@ -18,14 +18,16 @@ import hashlib
 import io
 import json
 import math
+import os
 import struct
 import sys
+import tempfile
 from pathlib import Path
 import numpy as np
 from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CACHE = REPO_ROOT.parent / ".autopilot-state" / "artifacts" / "FPS-LIke" / "upstream-cache"
+DEFAULT_CACHE = Path(os.environ.get("FPS_UPSTREAM_CACHE", str(Path(tempfile.gettempdir()) / "fps-like-upstream-cache")))
 OUT_OP_DIR = REPO_ROOT / "assets" / "characters" / "tactical-operator-v2"
 OUT_WP_DIR = REPO_ROOT / "assets" / "weapons" / "rx24-aaa-v2"
 
@@ -295,28 +297,54 @@ class GlbBuilder:
         return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
 
 
+def ensure_triplanar_uv(pos: np.ndarray, nrm: np.ndarray, uv: np.ndarray | None, scale: float = 4.0, force: bool = False) -> np.ndarray:
+    """Guarantee non-degenerate continuous UVs so tangent-space normal maps never hit dFdx(uv)=0 NaN static."""
+    if not force and uv is not None and len(uv) == len(pos):
+        span = uv.max(axis=0) - uv.min(axis=0)
+        if float(span[0]) > 0.05 and float(span[1]) > 0.05:
+            return uv.astype(np.float32)
+    an = np.abs(nrm)
+    out = np.empty((len(pos), 2), dtype=np.float32)
+    x_dom = (an[:, 0] >= an[:, 1]) & (an[:, 0] >= an[:, 2])
+    y_dom = (an[:, 1] > an[:, 0]) & (an[:, 1] >= an[:, 2])
+    z_dom = ~(x_dom | y_dom)
+    out[x_dom, 0] = pos[x_dom, 2] * scale
+    out[x_dom, 1] = pos[x_dom, 1] * scale
+    out[y_dom, 0] = pos[y_dom, 0] * scale
+    out[y_dom, 1] = pos[y_dom, 2] * scale
+    out[z_dom, 0] = pos[z_dom, 0] * scale
+    out[z_dom, 1] = pos[z_dom, 1] * scale
+    return out
+
+
 def make_cordura_micro_maps(size: int = 256) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Generate seamless Cordura 1000D ripstop & tactical weave micro-albedo, normal + linear ORM maps."""
+    """Generate organic cloth-crease & weathered Cordura weave maps (zero periodic 16px grid dither!)."""
     yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
     u = xx / size * 2.0 * math.pi
     v = yy / size * 2.0 * math.pi
-    # Ripstop crosshatch grid (16x16 threads) + fine twill weave (64x64) + subtle MOLLE horizontal stitch bands
-    rip_x = np.exp(-(((xx % 16) - 8.0) ** 2) / 2.2) * 0.35
-    rip_y = np.exp(-(((yy % 16) - 8.0) ** 2) / 2.2) * 0.35
-    molle_band = np.exp(-(((yy % 32) - 16.0) ** 2) / 3.0) * 0.24
-    twill = np.sin(u * 48.0 + v * 16.0) * 0.14 + np.cos(v * 48.0 - u * 16.0) * 0.14
-    h = rip_x + rip_y + twill + molle_band
+    # Multi-octave organic garment folds & diagonal micro-twill (aperiodic combinations on torus)
+    fold1 = 0.42 * np.sin(u * 3.0 + 0.7 * np.cos(v * 2.0)) + 0.30 * np.cos(v * 4.0 - 0.6 * np.sin(u * 3.0))
+    fold2 = 0.22 * np.sin(u * 7.0 - v * 5.0 + 0.5 * np.sin(v * 3.0)) + 0.15 * np.cos(u * 11.0 + v * 8.0)
+    nb_grain = np.zeros_like(fold1)
+    nb_master = REPO_ROOT / "assets" / "environment" / "pbr-courtyard-v2" / "sources" / "concrete_nb_master.webp"
+    if nb_master.exists():
+        im = Image.open(nb_master).convert("L").resize((size, size), Image.Resampling.BILINEAR)
+        g_arr = np.asarray(im, dtype=np.float32) / 255.0
+        # Toroidal wrap-safe micro-grain high-pass
+        blur = 0.25 * (np.roll(g_arr, 3, 0) + np.roll(g_arr, -3, 0) + np.roll(g_arr, 3, 1) + np.roll(g_arr, -3, 1))
+        nb_grain = np.clip((g_arr - blur) * 1.8, -0.22, 0.22)
+    h = fold1 * 0.55 + fold2 * 0.35 + nb_grain * 0.45
     dx = np.roll(h, -1, axis=1) - np.roll(h, 1, axis=1)
     dy = np.roll(h, -1, axis=0) - np.roll(h, 1, axis=0)
-    nx = -dx * 1.65
-    ny = dy * 1.65
+    nx = -dx * 1.35
+    ny = dy * 1.35
     nz = np.ones_like(h)
     ln = np.sqrt(nx * nx + ny * ny + nz * nz)
     n_u8 = np.clip(np.round(np.stack([nx / ln * 0.5 + 0.5, ny / ln * 0.5 + 0.5, nz / ln * 0.5 + 0.5], axis=-1) * 255.0), 0, 255).astype(np.uint8)
-    ao = np.clip(0.88 + 0.11 * (rip_x + rip_y) - 0.08 * molle_band, 0.74, 1.0)
-    rough = np.clip(0.83 - 0.11 * (rip_x + rip_y) + twill * 0.06, 0.54, 0.95)
+    ao = np.clip(0.87 + 0.10 * fold1 + 0.06 * nb_grain, 0.72, 1.0)
+    rough = np.clip(0.84 - 0.08 * fold1 - 0.06 * nb_grain, 0.58, 0.96)
     orm_u8 = np.clip(np.round(np.stack([ao, rough, np.zeros_like(h)], axis=-1) * 255.0), 0, 255).astype(np.uint8)
-    alb = np.clip(0.91 + 0.10 * (rip_x + rip_y) + 0.05 * twill - 0.07 * molle_band, 0.80, 1.0)
+    alb = np.clip(0.92 + 0.08 * fold1 + 0.06 * fold2 + 0.08 * nb_grain, 0.76, 1.0)
     alb_u8 = np.clip(np.round(np.stack([alb, alb * 0.995, alb * 0.985], axis=-1) * 255.0), 0, 255).astype(np.uint8)
     return alb_u8, n_u8, orm_u8
 
@@ -378,13 +406,15 @@ def collect_m4_exterior_meshes(g_m4: dict, bc_m4: bytes, g_opt: dict, bc_opt: by
             for pr in mesh["primitives"]:
                 pos = read_acc(g_src, bc_src, pr["attributes"]["POSITION"]).astype(np.float32)
                 nrm = read_acc(g_src, bc_src, pr["attributes"]["NORMAL"]).astype(np.float32)
-                uv = read_acc(g_src, bc_src, pr["attributes"]["TEXCOORD_0"]).astype(np.float32) if "TEXCOORD_0" in pr["attributes"] else np.zeros((len(pos), 2), dtype=np.float32)
+                raw_uv = read_acc(g_src, bc_src, pr["attributes"]["TEXCOORD_0"]).astype(np.float32) if "TEXCOORD_0" in pr["attributes"] else None
                 idx = read_acc(g_src, bc_src, pr["indices"]).ravel().astype(np.uint32) if "indices" in pr else np.arange(len(pos), dtype=np.uint32)
                 p_w = (pos @ R3.T) + t3
                 n_w = nrm @ R_nrm.T
                 nl = np.maximum(np.linalg.norm(n_w, axis=-1, keepdims=True), 1e-6)
+                n_unit = n_w / nl
+                uv = ensure_triplanar_uv(p_w, n_unit, raw_uv, scale=8.0)
                 p_all.append(p_w)
-                n_all.append(n_w / nl)
+                n_all.append(n_unit)
                 u_all.append(uv)
                 i_all.append(idx + v_off)
                 v_off += len(p_w)
@@ -531,10 +561,15 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
     m4_mag = transform_m4_part(m4_parts["mag"])
     m4_holo = transform_m4_part(m4_parts["holo"])
 
-    # Contoured Crye AirFlex hard-shell knee pads on LeftLeg & RightLeg + Ops-Core NVG shroud on helmet brow
-    kp_l = make_dome_cap(l_knee + np.array([0.0, 0.01, -0.048], dtype=np.float32), [0.068, 0.088, 0.046], rot_y=0.06)
-    kp_r = make_dome_cap(r_knee + np.array([0.0, 0.01, -0.048], dtype=np.float32), [0.068, 0.088, 0.046], rot_y=-0.06)
-    nvg = make_box_mesh(head_pos + np.array([0.0, 0.145, -0.125], dtype=np.float32), [0.052, 0.046, 0.022])
+    # Contoured Crye AirFlex hard-shell knee pads on LeftLeg & RightLeg + Ops-Core NVG shroud + 3D front JPC magazine pouches + wrap-around visor
+    kp_l = make_dome_cap(l_knee + np.array([0.0, 0.01, -0.052], dtype=np.float32), [0.072, 0.094, 0.050], rot_y=0.06)
+    kp_r = make_dome_cap(r_knee + np.array([0.0, 0.01, -0.052], dtype=np.float32), [0.072, 0.094, 0.050], rot_y=-0.06)
+    nvg = make_box_mesh(head_pos + np.array([0.0, 0.145, -0.128], dtype=np.float32), [0.058, 0.050, 0.026])
+    visor_brow = make_dome_cap(head_pos + np.array([0.0, 0.052, -0.105], dtype=np.float32), [0.092, 0.036, 0.042], rings=6, segs=12)
+    pouch_l = make_box_mesh(np.array([-0.082, 1.19, -0.155], dtype=np.float32), [0.068, 0.135, 0.052], rot_y=0.10)
+    pouch_c = make_box_mesh(np.array([0.0, 1.185, -0.165], dtype=np.float32), [0.070, 0.138, 0.054], rot_y=0.0)
+    pouch_r = make_box_mesh(np.array([0.082, 1.19, -0.155], dtype=np.float32), [0.068, 0.135, 0.052], rot_y=-0.10)
+    pouch_band = make_box_mesh(np.array([0.0, 1.225, -0.184], dtype=np.float32), [0.238, 0.022, 0.022])
 
     gb = GlbBuilder()
     c_alb, n_map, orm_map = make_cordura_micro_maps(256)
@@ -583,36 +618,57 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
     root_nodes = []
     total_tris_per_op = 0
     for friendly in (True, False):
+        # High-contrast Special-Forces multi-material separation (dark charcoal BDU vs Coyote-FDE JPC Plate Carrier & Helmet!)
         pal_gear = {
-            "Soldier_Clothes": hex_rgb(0x465449 if friendly else 0x2d333e),
-            "Soldier_Armor": hex_rgb(0x947b5b if friendly else 0x6b4738),
-            "Soldier_Elements": hex_rgb(0x735e44 if friendly else 0x54372b),
-            "Soldier_Fabric": hex_rgb(0x5a6354 if friendly else 0x3b404a),
-            "Soldier_Iron": hex_rgb(0x525c4e if friendly else 0x363c45),
-            "Soldier_Skin": hex_rgb(0x9e815c),
-            "Soldier_Flesh": hex_rgb(0x1f242b),
-            "Soldier_Boots": hex_rgb(0x1e2228),
-            "Soldier_Shoes": hex_rgb(0x15181d),
+            "Soldier_Clothes": hex_rgb(0x232b34 if friendly else 0x2b2326),
+            "Soldier_Armor": hex_rgb(0xd4ad76 if friendly else 0xa66546),
+            "Soldier_Fabric": hex_rgb(0xc69e68 if friendly else 0x96593d),
+            "Soldier_Elements": hex_rgb(0x574531 if friendly else 0x473026),
+            "Soldier_Iron": hex_rgb(0x2c333c if friendly else 0x262a30),
+            "Soldier_Skin": hex_rgb(0xa3825e),
+            "Soldier_Flesh": hex_rgb(0x1b2026),
+            "Soldier_Boots": hex_rgb(0x181c22),
+            "Soldier_Shoes": hex_rgb(0x12151a),
         }
-        iff_col = hex_rgb(0x28b2a6 if friendly else 0xd95836)
-        visor_col = hex_rgb(0x24bcff if friendly else 0x1ea6f5)
-        metal_col = hex_rgb(0x73818f)
-        holo_fde = hex_rgb(0xa88a60)
+        helmet_col = hex_rgb(0x9b8665 if friendly else 0x5d4c43)
+        pouch_col = hex_rgb(0xa88252 if friendly else 0x7a4631)
+        iff_col = hex_rgb(0x2ce3d0 if friendly else 0xf55c34)
+        visor_col = hex_rgb(0x2ee4ff if friendly else 0xff6e28)
+        metal_col = hex_rgb(0x788796)
+        holo_fde = hex_rgb(0xb59467)
 
         g_pos, g_nrm, g_uv, g_col, g_idx = [], [], [], [], []
         m_pos, m_nrm, m_uv, m_col, m_idx = [], [], [], [], []
         gv_off, mv_off = 0, 0
 
-        def push_gear(p, n, u, idx, base_c, check_iff: bool = False):
+        def push_gear(p, n, u, idx, base_c, check_iff: bool = False, split_helmet: bool = False, shade_folds: bool = True):
             nonlocal gv_off
             cols = np.tile(base_c[None, :], (len(p), 1))
+            if split_helmet:
+                # Upper Soldier_Iron (y > 1.72) is the Ops-Core FAST ballistic helmet shell -> warm matte FDE / bronze!
+                h_mask = p[:, 1] > 1.72
+                cols[h_mask] = helmet_col
+            if shade_folds:
+                # Sculptural cloth-crease & joint-cavity ambient occlusion so silhouette never reads flat/monochrome
+                fold_ao = (
+                    0.82
+                    + 0.14 * np.clip(n[:, 1], -0.6, 0.8)
+                    + 0.08 * np.sin(p[:, 1] * 26.0 + p[:, 0] * 14.0)
+                    + 0.06 * np.cos(p[:, 2] * 22.0 - p[:, 1] * 18.0)
+                )
+                leg_ground_ao = np.clip(0.76 + 0.24 * np.clip(p[:, 1] / 0.95, 0.0, 1.0), 0.74, 1.0)
+                shade = np.clip(fold_ao * leg_ground_ao, 0.58, 1.12)[:, None]
+                cols = np.clip(cols * shade, 0.02, 1.0)
             if check_iff:
-                # Subtle upper-arm Team IFF identification brassard band (y in [1.22..1.35], |x| > 0.17)
-                mask = (p[:, 1] > 1.22) & (p[:, 1] < 1.35) & (np.abs(p[:, 0]) > 0.165)
-                cols[mask] = iff_col
+                # Bold upper-arm Team IFF tactical brassard with dark border trim
+                border = (p[:, 1] > 1.18) & (p[:, 1] < 1.39) & (np.abs(p[:, 0]) > 0.145)
+                inner = (p[:, 1] > 1.20) & (p[:, 1] < 1.37) & (np.abs(p[:, 0]) > 0.148)
+                cols[border] = hex_rgb(0x12161c)
+                cols[inner] = iff_col
+            clean_uv = ensure_triplanar_uv(p, n, None, scale=2.2, force=True)
             g_pos.append(p)
             g_nrm.append(n)
-            g_uv.append(u * 6.0)
+            g_uv.append(clean_uv)
             g_col.append(cols)
             g_idx.append(idx + gv_off)
             gv_off += len(p)
@@ -620,9 +676,10 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
         def push_metal(p, n, u, idx, base_c):
             nonlocal mv_off
             cols = np.tile(base_c[None, :], (len(p), 1))
+            clean_uv = ensure_triplanar_uv(p, n, u, scale=6.0)
             m_pos.append(p)
             m_nrm.append(n)
-            m_uv.append(u)
+            m_uv.append(clean_uv)
             m_col.append(cols)
             m_idx.append(idx + mv_off)
             mv_off += len(p)
@@ -635,13 +692,26 @@ def build_operator_glb(cache_dir: Path, m4_parts: dict) -> dict:
             elif mname == "Soldier_Metal":
                 push_metal(ap, an, uv, idx, metal_col)
             else:
-                push_gear(ap, an, uv, idx, pal_gear.get(mname, hex_rgb(0x3a4046)), check_iff=(mname == "Soldier_Clothes"))
+                push_gear(
+                    ap,
+                    an,
+                    uv,
+                    idx,
+                    pal_gear.get(mname, hex_rgb(0x2a3038)),
+                    check_iff=(mname == "Soldier_Clothes"),
+                    split_helmet=(mname == "Soldier_Iron"),
+                )
 
-        # Add molded hard-shell knee pads & NVG shroud
-        kp_col = hex_rgb(0x20262e)
-        push_gear(*kp_l, kp_col)
-        push_gear(*kp_r, kp_col)
-        push_metal(*nvg, hex_rgb(0x8e7758))
+        # Add molded hard-shell knee pads, 3D STANAG chest pouches, retention strap, wrap-around visor & NVG shroud
+        kp_col = hex_rgb(0x151920)
+        push_gear(*kp_l, kp_col, shade_folds=False)
+        push_gear(*kp_r, kp_col, shade_folds=False)
+        push_gear(*pouch_l, pouch_col)
+        push_gear(*pouch_c, pouch_col)
+        push_gear(*pouch_r, pouch_col)
+        push_gear(*pouch_band, kp_col, shade_folds=False)
+        push_metal(*visor_brow, visor_col)
+        push_metal(*nvg, hex_rgb(0x20252c))
 
         # Add held sculpted M4A1 carbine + FDE HoloOptic
         push_metal(*m4_body, metal_col)
@@ -745,19 +815,26 @@ def build_fp_rx24_glb(cache_dir: Path, m4_parts: dict) -> dict:
     arm_orm = np.clip(arm_orm_raw, 0, 255).astype(np.uint8)
 
     # 3. Map M4A1 & Arms into FPS-LIke 1P weapon local coordinates:
-    #    Idle weapon group sits at camera (+0.29, -0.28, -0.32).
-    #    yaw_in = -0.046 rad aims barrel slightly inward (-X) toward the center crosshair!
-    #    T_wp[2] = -0.235 keeps rear stock <= +0.165 so even under max recoil kick z_cam < -0.07 (zero near-plane clip).
-    wp_scale = 0.54
+    #    T_wp[2] = -0.325 + rear stock trim at z_local <= -0.015 prevents buttstock slab from EVER swinging into camera during reload!
+    wp_scale = 0.51
     yaw_in = -0.046
     cy, sy = math.cos(yaw_in), math.sin(yaw_in)
     R_wp = np.array([[cy, 0, -sy], [0, 1, 0], [sy, 0, cy]], dtype=np.float32)
-    T_wp = np.array([-0.055, 0.072, -0.235], dtype=np.float32)
+    T_wp = np.array([-0.052, 0.068, -0.325], dtype=np.float32)
 
-    def xform_m4(part_tuple, local_pivot: np.ndarray | None = None):
+    def xform_m4(part_tuple, local_pivot: np.ndarray | None = None, max_z_clip: float | None = None):
         p, n, u, idx = part_tuple
         pw = ((p * wp_scale) @ R_wp.T) + T_wp
         nw = n @ R_wp.T
+        if max_z_clip is not None:
+            tri = idx.reshape(-1, 3)
+            keep = pw[tri, 2].max(axis=1) <= max_z_clip
+            kept_tri = tri[keep]
+            used_v, remapped_idx = np.unique(kept_tri.ravel(), return_inverse=True)
+            pw = pw[used_v]
+            nw = nw[used_v]
+            u = u[used_v]
+            idx = remapped_idx.astype(np.uint32)
         if local_pivot is not None:
             pw = pw - local_pivot
         return pw, nw, u, idx
@@ -768,10 +845,14 @@ def build_fp_rx24_glb(cache_dir: Path, m4_parts: dict) -> dict:
     # Center lens inside panoramic EXPS3 hood (inner aperture x in [-0.0542,+0.0542], y in [0.1606,0.2988] -> center y=0.230)
     holo_lens_pt = ((np.array([0.0, 0.230, -0.180], dtype=np.float32) * wp_scale) @ R_wp.T) + T_wp
 
-    body_xf = xform_m4(m4_parts["body"])
+    body_xf = xform_m4(m4_parts["body"], max_z_clip=-0.010)
     holo_xf = xform_m4(m4_parts["holo"])
     mag_xf = xform_m4(m4_parts["mag"], local_pivot=mag_pivot)
     bolt_xf = xform_m4(m4_parts["bolt"], local_pivot=bolt_pivot)
+
+    # Add dark inner EXPS3 optic sunshade liner & QD rail clamp lever so the FDE outer protective hood reads as a crisp 2-piece EOTech EXPS3!
+    holo_base_clamp = make_box_mesh(((np.array([-0.064, 0.124, -0.180], dtype=np.float32) * wp_scale) @ R_wp.T) + T_wp, [0.012, 0.018, 0.036], rot_y=yaw_in)
+    holo_top_rib = make_box_mesh(((np.array([0.0, 0.348, -0.180], dtype=np.float32) * wp_scale) @ R_wp.T) + T_wp, [0.042, 0.004, 0.028], rot_y=yaw_in)
 
     # Add sculpted multi-part FDE AN/PEQ-15 Laser Aiming Module sitting proudly atop the forward Picatinny rail (y_rail=0.121)
     peq_center_m4 = np.array([-0.002, 0.146, -0.605], dtype=np.float32)
@@ -845,8 +926,8 @@ def build_fp_rx24_glb(cache_dir: Path, m4_parts: dict) -> dict:
             prims_out.append((is_glove, pw, nw, uv, remapped_idx.astype(np.uint32), vcol))
         return prims_out
 
-    right_prims = extract_arm_prims(1, np.array([0.0, 0.0962, -0.1321], dtype=np.float32), r_grip_target, max_z_clip=0.06, droop_left=False)
-    left_prims = extract_arm_prims(0, np.array([0.0013, 0.1361, -0.5677], dtype=np.float32), l_grip_target, max_z_clip=-0.24, droop_left=True)
+    right_prims = extract_arm_prims(1, np.array([0.0, 0.0962, -0.1321], dtype=np.float32), r_grip_target, max_z_clip=-0.06, droop_left=False)
+    left_prims = extract_arm_prims(0, np.array([0.0013, 0.1361, -0.5677], dtype=np.float32), l_grip_target, max_z_clip=-0.30, droop_left=True)
 
     gb = GlbBuilder()
     t_m4_col = gb.add_image_webp(m4_col, "RX24_Albedo")
@@ -946,7 +1027,7 @@ def build_fp_rx24_glb(cache_dir: Path, m4_parts: dict) -> dict:
     fde_i = np.concatenate([holo_xf[3], peq_box[3] + off_peq, *(ix + off_bz for ix in mlok_bezel_i)])
     m_fde = gb.add_primitive_mesh("RX24FdeAttachmentsMesh", fde_p, fde_n, fde_u, fde_i, 1)
 
-    hw_parts = [peq_dial, peq_clamp, peq_emit_l, peq_emit_r]
+    hw_parts = [peq_dial, peq_clamp, peq_emit_l, peq_emit_r, holo_base_clamp, holo_top_rib]
     hw_p_list, hw_n_list, hw_u_list, hw_i_list = [], [], [], []
     hw_off = 0
     for hp_i, hn_i, hu_i, hi_i in hw_parts:
@@ -1005,7 +1086,7 @@ def build_fp_rx24_glb(cache_dir: Path, m4_parts: dict) -> dict:
             "name": "rx24-holo-aperture",
             "translation": [round(float(x), 6) for x in holo_lens_pt],
             "rotation": [0.0, round(math.sin(yaw_in * 0.5), 6), 0.0, round(math.cos(yaw_in * 0.5), 6)],
-            "extras": {"windowSize": [0.058, 0.072]},
+            "extras": {"windowSize": [0.055, 0.068]},
         }
     )
     n_muz = len(gb.nodes)

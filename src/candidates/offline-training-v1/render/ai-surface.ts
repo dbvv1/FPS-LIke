@@ -87,8 +87,8 @@ export function bindSurface(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshSta
     shader.uniforms.aiPbrScale = { value: detail ? (detail.normalScale ?? 0.94) : 0.0 };
     material.userData.aiPbrUniforms = shader.uniforms;
 
-    shader.vertexShader = 'attribute vec2 aiSurfaceUv; attribute float aiSurfaceMask; varying vec2 vAiSurfaceUv; varying float vAiSurfaceMask;\n' + shader.vertexShader;
-    shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nvAiSurfaceUv=aiSurfaceUv; vAiSurfaceMask=aiSurfaceMask;');
+    shader.vertexShader = 'attribute vec2 aiSurfaceUv; attribute float aiSurfaceMask; varying vec2 vAiSurfaceUv; varying float vAiSurfaceMask; varying vec3 vAiObjPos; varying vec3 vAiObjNorm;\n' + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nvAiSurfaceUv=aiSurfaceUv; vAiSurfaceMask=aiSurfaceMask; vAiObjPos=position; vAiObjNorm=normal;');
 
     shader.fragmentShader = [
       'uniform sampler2D aiPlaster;',
@@ -98,6 +98,9 @@ export function bindSurface(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshSta
       'uniform float aiPbrScale;',
       'varying vec2 vAiSurfaceUv;',
       'varying float vAiSurfaceMask;',
+      'varying vec3 vAiObjPos;',
+      'varying vec3 vAiObjNorm;',
+      'vec2 vAiActivePbrUv = vec2(0.0);',
       'float vAiPlasterWeight = 0.0;',
       'vec3 perturbAiWallNormal(vec3 surfNorm, vec3 viewPos, vec2 pbrUv, float scale) {',
       '  vec3 q0 = dFdx(viewPos);',
@@ -126,27 +129,33 @@ export function bindSurface(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshSta
 #ifdef USE_MAP
 vec4 sampledDiffuseColor=texture2D(map,vMapUv);
 float plasterMask=(1.0-smoothstep(0.01,0.04,distance(sampledDiffuseColor.rgb,aiOriginalPlaster)))*vAiSurfaceMask;
-vec3 concreteMacro=texture2D(aiPlaster,vAiSurfaceUv).rgb;
-vec3 concreteMicro=texture2D(aiPlaster,vAiSurfaceUv*3.5+vec2(0.17,0.31)).rgb;
-vec3 concreteTex=clamp(concreteMacro*(0.76+concreteMicro*0.48),0.0,1.0);
+vec2 aiTriUv = abs(vAiObjNorm.y) > 0.65 ? vAiObjPos.xz * 0.25 : vAiSurfaceUv;
+vAiActivePbrUv = aiTriUv;
+vec2 aiMacroRot = vec2(aiTriUv.x * 0.23 - aiTriUv.y * 0.14, aiTriUv.x * 0.14 + aiTriUv.y * 0.23) + vec2(0.37, 0.61);
+vec3 concreteMacro=texture2D(aiPlaster,aiTriUv).rgb;
+vec3 concreteAntiTile=texture2D(aiPlaster,aiMacroRot).rgb;
+vec3 concreteMicro=texture2D(aiPlaster,aiTriUv*3.8+vec2(0.17,0.31)).rgb;
+vec3 concreteTex=clamp(mix(concreteMacro,concreteAntiTile,0.34)*(0.74+concreteMicro*0.52),0.0,1.0);
 if (aiPbrScale > 0.001) {
-  // Dual-scale crisp board-formed architectural concrete (zero 124x124 blurry wall stickers, zero smeared olive dado)
+  // Multi-scale anti-tiled board-formed architectural concrete (zero 124x124 stickers, zero soft tile repetition)
   if (vAiSurfaceMask > 0.5) {
     float worldX = vAiSurfaceUv.x * 4.0;
     float worldY = vAiSurfaceUv.y * 4.0 + 1.7;
     float baySeam = min(fract(worldX * 0.5), 1.0 - fract(worldX * 0.5));
-    float seamGroove = 1.0 - 0.34 * (1.0 - smoothstep(0.0025, 0.009, baySeam));
-    float dadoGroove = 1.0 - 0.30 * (1.0 - smoothstep(0.003, 0.012, abs(worldY - 0.76)));
+    float plankRow = min(fract(worldY * 1.25), 1.0 - fract(worldY * 1.25));
+    float seamGroove = (1.0 - 0.36 * (1.0 - smoothstep(0.0025, 0.009, baySeam))) * (1.0 - 0.16 * (1.0 - smoothstep(0.004, 0.016, plankRow)));
+    float dadoGroove = 1.0 - 0.32 * (1.0 - smoothstep(0.003, 0.012, abs(worldY - 0.76)));
     float dadoLower = 1.0 - smoothstep(0.755, 0.765, worldY);
+    float rainGrime = 1.0 - 0.22 * exp(-max(worldY, 0.0) * 2.4);
     float stripeMask = smoothstep(0.78, 0.786, worldY) * (1.0 - smoothstep(0.818, 0.824, worldY));
-    vec3 archCol = concreteTex * seamGroove * dadoGroove;
-    archCol = mix(archCol, archCol * vec3(0.78, 0.79, 0.80), dadoLower);
-    archCol = mix(archCol, concreteTex * vec3(1.18, 0.80, 0.36), stripeMask * 0.78);
+    vec3 archCol = concreteTex * seamGroove * dadoGroove * rainGrime;
+    archCol = mix(archCol, archCol * vec3(0.76, 0.77, 0.78), dadoLower);
+    archCol = mix(archCol, concreteTex * vec3(1.16, 0.78, 0.34), stripeMask * 0.72);
     sampledDiffuseColor.rgb = archCol;
     vAiPlasterWeight = 1.0;
   } else {
-    sampledDiffuseColor.rgb = concreteTex * vec3(0.76, 0.78, 0.77);
-    vAiPlasterWeight = 0.75;
+    sampledDiffuseColor.rgb = concreteTex * vec3(0.74, 0.76, 0.75);
+    vAiPlasterWeight = 0.88;
   }
 } else {
   vAiPlasterWeight=plasterMask;
@@ -160,10 +169,20 @@ diffuseColor*=sampledDiffuseColor;
 // Replace the plaster vertex tint, rather than multiply it by another albedo.
 vec3 aiVertexColor=mix(vColor.rgb,texture2D(aiPlaster,vAiSurfaceUv).rgb,vAiSurfaceMask);
 if (aiPbrScale > 0.001) {
-  vec3 aiMicro=texture2D(aiPlaster,vAiSurfaceUv*3.5+vec2(0.17,0.31)).rgb;
-  vAiPlasterWeight=max(vAiSurfaceMask,0.72);
-  aiVertexColor=clamp(aiVertexColor*(0.76+aiMicro*0.48),0.0,1.0);
+  vec2 aiTriUv = abs(vAiObjNorm.y) > 0.65 ? vAiObjPos.xz * 0.25 : (abs(vAiObjNorm.x) > abs(vAiObjNorm.z) ? vAiObjPos.zy : vAiObjPos.xy) * 0.25;
+  vAiActivePbrUv = aiTriUv;
+  vec2 aiMacroRot = vec2(aiTriUv.x * 0.23 - aiTriUv.y * 0.14, aiTriUv.x * 0.14 + aiTriUv.y * 0.23) + vec2(0.29, 0.53);
+  vec3 aiBase = mix(texture2D(aiPlaster, aiTriUv).rgb, texture2D(aiPlaster, aiMacroRot).rgb, 0.32);
+  vec3 aiMicro = texture2D(aiPlaster, aiTriUv * 3.8 + vec2(0.17, 0.31)).rgb;
+  vec3 aiConcrete = clamp(aiBase * (0.74 + aiMicro * 0.52), 0.0, 1.0);
+  float vLuma = dot(vColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+  // Replace flat legacy blue/teal/orange painted bands on authored cover GLBs with crisp concrete & dark steel vent trim
+  vec3 darkTrim = aiConcrete * vec3(0.26, 0.29, 0.32);
+  vec3 midTrim = aiConcrete * vec3(0.66, 0.68, 0.67);
+  aiVertexColor = vLuma < 0.14 ? darkTrim : (vAiSurfaceMask > 0.5 ? aiConcrete : midTrim);
+  vAiPlasterWeight = 1.0;
 } else {
+  vAiActivePbrUv = vAiSurfaceUv;
   vAiPlasterWeight=vAiSurfaceMask;
 }
 diffuseColor.rgb*=aiVertexColor;
@@ -176,20 +195,20 @@ diffuseColor.a*=vColor.a;
     shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
 #include <roughnessmap_fragment>
 if (aiPbrScale > 0.001 && vAiPlasterWeight > 0.01) {
-  float aiRoughSample = clamp(texture2D(aiPlasterOrm, vAiSurfaceUv).g, 0.34, 0.97);
+  float aiRoughSample = clamp(texture2D(aiPlasterOrm, vAiActivePbrUv).g, 0.34, 0.97);
   roughnessFactor = mix(roughnessFactor, aiRoughSample, vAiPlasterWeight);
 }`);
 
     shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', `
 #include <normal_fragment_maps>
 if (aiPbrScale > 0.001 && vAiPlasterWeight > 0.01) {
-  normal = perturbAiWallNormal(normal, -vViewPosition, vAiSurfaceUv, aiPbrScale * vAiPlasterWeight);
+  normal = perturbAiWallNormal(normal, -vViewPosition, vAiActivePbrUv, aiPbrScale * vAiPlasterWeight);
 }`);
 
     shader.fragmentShader = shader.fragmentShader.replace('#include <aomap_fragment>', `
 #include <aomap_fragment>
 if (aiPbrScale > 0.001 && vAiPlasterWeight > 0.01) {
-  float aiAoSample = mix(1.0, texture2D(aiPlasterOrm, vAiSurfaceUv).r, 0.72 * vAiPlasterWeight);
+  float aiAoSample = mix(1.0, texture2D(aiPlasterOrm, vAiActivePbrUv).r, 0.76 * vAiPlasterWeight);
   reflectedLight.indirectDiffuse *= aiAoSample;
 }`);
   };

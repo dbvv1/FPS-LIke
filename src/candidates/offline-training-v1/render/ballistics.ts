@@ -162,6 +162,181 @@ export function createVolumetricSmokeMaterial(densityScale = 1.12): THREE.Shader
 }
 
 /**
+ * Single-draw 26-puff camera-billboarded soft volumetric cumulus smoke cloud.
+ * Expands view-facing vapor sprites in the vertex shader with multi-octave FBM radial erosion,
+ * warm sunlit upper scattering, cool shadow base, and smooth ground/wall depth feathering
+ * (zero polygonal rock-blob silhouettes and zero per-frame CPU heap allocations).
+ */
+export function createSoftSmokeCloudGeometry(): THREE.BufferGeometry {
+  const puffs: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    // [x, y, z, radius, seed] in unit smoke-sphere space (scaled by s.radius * s.scale)
+    [0.00, 0.06, 0.00, 0.76, 0.11],
+    [-0.36, 0.02, 0.24, 0.66, 1.37],
+    [0.38, 0.04, -0.22, 0.66, 2.63],
+    [-0.24, 0.05, -0.36, 0.65, 3.89],
+    [0.26, 0.03, 0.36, 0.65, 5.17],
+    [0.00, 0.36, 0.04, 0.64, 6.41],
+    [-0.48, -0.10, -0.06, 0.58, 7.73],
+    [0.48, -0.08, 0.08, 0.58, 8.97],
+    [0.06, -0.10, -0.48, 0.58, 10.21],
+    [-0.08, -0.09, 0.48, 0.58, 11.49],
+    [-0.30, 0.30, 0.22, 0.56, 12.83],
+    [0.32, 0.28, 0.20, 0.56, 14.09],
+    [-0.28, 0.29, -0.24, 0.56, 15.31],
+    [0.28, 0.31, -0.24, 0.56, 16.67],
+    [0.02, 0.52, -0.04, 0.50, 17.93],
+    [-0.56, 0.10, 0.26, 0.50, 19.19],
+    [0.56, 0.12, -0.24, 0.50, 20.47],
+    [-0.24, 0.12, 0.56, 0.50, 21.71],
+    [0.22, 0.10, -0.56, 0.50, 22.99],
+    [-0.52, 0.08, -0.32, 0.48, 24.23],
+    [0.50, 0.09, 0.34, 0.48, 25.51],
+    [-0.18, 0.44, 0.28, 0.46, 26.77],
+    [0.20, 0.42, -0.26, 0.46, 28.03],
+    [0.00, -0.16, 0.00, 0.68, 29.31],
+  ];
+  const n = puffs.length;
+  const pos = new Float32Array(n * 4 * 3);
+  const uv = new Float32Array(n * 4 * 2);
+  const meta = new Float32Array(n * 4 * 2);
+  const idx = new Uint16Array(n * 6);
+  const corners: ReadonlyArray<readonly [number, number]> = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  for (let i = 0; i < n; i++) {
+    const [cx, cy, cz, rad, seed] = puffs[i]!;
+    for (let c = 0; c < 4; c++) {
+      const v = i * 4 + c;
+      pos[v * 3] = cx;
+      pos[v * 3 + 1] = cy;
+      pos[v * 3 + 2] = cz;
+      uv[v * 2] = corners[c]![0];
+      uv[v * 2 + 1] = corners[c]![1];
+      meta[v * 2] = rad;
+      meta[v * 2 + 1] = seed;
+    }
+    const b = i * 4;
+    idx[i * 6] = b; idx[i * 6 + 1] = b + 1; idx[i * 6 + 2] = b + 2;
+    idx[i * 6 + 3] = b; idx[i * 6 + 4] = b + 2; idx[i * 6 + 5] = b + 3;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute('aPuffMeta', new THREE.BufferAttribute(meta, 2));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.15, 0), 1.65);
+  return geo;
+}
+
+export function createSoftSmokeCloudMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0.90 },
+      uTint: { value: new THREE.Vector3(0.87, 0.90, 0.91) },
+      uShade: { value: new THREE.Vector3(0.36, 0.42, 0.47) },
+    },
+    vertexShader: `
+      attribute vec2 aPuffMeta;
+      uniform float uTime;
+      varying vec2 vUv;
+      varying float vSeed;
+      varying float vWorldY;
+      varying float vHeightNorm;
+      varying float vViewDist;
+      void main() {
+        vUv = uv;
+        float puffRad = aPuffMeta.x;
+        vSeed = aPuffMeta.y;
+        vec3 drift = vec3(
+          sin(uTime * 0.55 + vSeed * 1.7) * 0.055,
+          cos(uTime * 0.45 + vSeed * 2.1) * 0.045,
+          sin(uTime * 0.50 - vSeed * 1.3) * 0.055
+        );
+        vec3 localCenter = position + drift;
+        vHeightNorm = clamp(localCenter.y + 0.45, 0.0, 1.2);
+        vec4 worldCenter = modelMatrix * vec4(localCenter, 1.0);
+        float worldScale = length(modelMatrix[0].xyz);
+        vec4 mvCenter = viewMatrix * worldCenter;
+        float spin = vSeed * 2.4 + uTime * (0.10 * sin(vSeed));
+        float cs = cos(spin), sn = sin(spin);
+        vec2 quad = (uv - 0.5) * 2.0;
+        vec2 rotQuad = vec2(quad.x * cs - quad.y * sn, quad.x * sn + quad.y * cs);
+        vec2 offsetView = rotQuad * (puffRad * worldScale);
+        mvCenter.xy += offsetView;
+        vViewDist = length(mvCenter.xyz);
+        // Approximate fragment world Y for smooth soft floor contact fade
+        vWorldY = worldCenter.y + quad.y * (puffRad * worldScale * 0.72);
+        gl_Position = projectionMatrix * mvCenter;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform vec3 uTint;
+      uniform vec3 uShade;
+      varying vec2 vUv;
+      varying float vSeed;
+      varying float vWorldY;
+      varying float vHeightNorm;
+      varying float vViewDist;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.23);
+        return fract(p.x * p.y);
+      }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+      float fbm(vec2 p) {
+        float s = 0.0, a = 0.52;
+        mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
+        for (int i = 0; i < 4; i++) {
+          s += a * vnoise(p);
+          p = m * p * 2.05 + vec2(3.7, 1.9);
+          a *= 0.5;
+        }
+        return s;
+      }
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        if (r > 0.99) discard;
+        vec2 flow = vec2(uTime * 0.14, -uTime * 0.18) + vec2(vSeed * 3.1, vSeed * 1.7);
+        float nMacro = fbm(p * 1.85 + flow);
+        float nFine = fbm(p * 4.30 - flow * 1.4);
+        float nDetail = nMacro * 0.68 + nFine * 0.32;
+
+        // Soft feathery Gaussian + FBM-eroded outer wisps (zero hard polygon edges!)
+        float radial = 1.0 - smoothstep(0.14, 0.96, r + (nDetail - 0.50) * 0.46);
+        float gaussian = exp(-r * r * 2.35);
+        float density = clamp(mix(radial, gaussian, 0.42) * (0.68 + 0.58 * nDetail), 0.0, 1.0);
+        float groundSoft = smoothstep(-0.04, 0.46, vWorldY);
+        float camSoft = smoothstep(0.18, 0.85, vViewDist);
+        float alpha = clamp(density * uOpacity * 0.54 * groundSoft * camSoft, 0.0, 0.86);
+        if (alpha < 0.006) discard;
+
+        // Warm directional solar top/right scattering + cool inner cumulus self-shadow
+        float sunLit = clamp(0.45 + 0.32 * p.y + 0.22 * p.x + 0.28 * vHeightNorm + (nMacro - 0.5) * 0.38, 0.0, 1.0);
+        vec3 warmRim = uTint * vec3(1.04, 1.01, 0.96);
+        vec3 col = mix(uShade, warmRim, smoothstep(0.15, 0.88, sunLit));
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+/**
  * 3D expanding hemispherical Recon sonar wavefront dome material.
  * Renders unmistakable 3D geodesic latitude/meridian scanlines + ground perimeter ring,
  * with smooth near-camera distance fade so intersecting the camera near-plane never draws straight clip edges.
@@ -214,14 +389,14 @@ export function createSonarDomeMaterial(): THREE.ShaderMaterial {
 
         vec3 nPos = normalize(vLocalPos);
         float latWave = abs(sin(nPos.y * 18.84955 - uTime * 4.2));
-        float latLine = smoothstep(0.84, 0.985, latWave);
+        float latLine = smoothstep(0.92, 0.992, latWave);
         float azim = atan(nPos.x, nPos.z);
-        float merLine = smoothstep(0.88, 0.99, abs(cos(azim * 8.0)));
-        float sweepWave = exp(-abs(nPos.y - fract(uTime * 0.55)) * 12.0);
-        float scanBands = clamp(latLine * 0.72 + merLine * 0.52 + sweepWave * 0.65, 0.0, 1.0);
+        float merLine = smoothstep(0.94, 0.995, abs(cos(azim * 10.0)));
+        float sweepWave = exp(-abs(nPos.y - fract(uTime * 0.55)) * 18.0);
+        float scanBands = clamp(latLine * 0.85 + merLine * 0.72 + sweepWave * 0.60, 0.0, 1.0);
 
-        float structure = rim * 0.68 + groundBand * 0.92 + scanBands * 0.62;
-        float alpha = clamp(structure * uOpacity * nearCameraSoft, 0.0, 0.82);
+        float structure = rim * 0.42 + groundBand * 0.95 + scanBands * 0.82;
+        float alpha = clamp((0.03 + structure) * uOpacity * nearCameraSoft, 0.0, 0.78);
         vec3 col = mix(uColor, vec3(0.90, 1.0, 0.98), clamp(groundBand * 0.55 + scanBands * 0.42, 0.0, 0.85));
         gl_FragColor = vec4(col, alpha);
       }
@@ -295,17 +470,17 @@ function createMuzzleBurstMaterial(axialJet: boolean): THREE.ShaderMaterial {
       uniform float uSeed;
       varying vec2 vUv;
       void main() {
-        // Longitudinal barrel-jet plume shooting out of muzzle brake along +U (0..1)
+        // Teardrop-tapered supersonic barrel plasma plume (pinches to 0 at both ends so zero rectangular slab edge!)
         float along = clamp(vUv.x, 0.0, 1.0);
         float across = (vUv.y - 0.5) * 2.0;
-        float widthEnv = mix(0.16, 0.58, pow(along, 0.55)) * (1.0 - smoothstep(0.55, 1.0, along));
-        float d = abs(across) / max(widthEnv, 0.025);
-        float jetCore = exp(-d * d * 3.4) * (1.0 - smoothstep(0.72, 1.0, along));
-        float sideLobe = exp(-pow(abs(across) - 0.36 * sin(along * 3.14159), 2.0) * 26.0) * sin(along * 3.14159) * 0.55;
-        float hot = exp(-along * 4.5) * exp(-d * d * 5.2);
-        float intensity = (jetCore + sideLobe) * uFlash;
-        if (intensity < 0.008) discard;
-        vec3 col = vec3(4.6, 3.8, 2.3) * hot + vec3(3.1, 1.28, 0.22) * jetCore + vec3(2.2, 0.62, 0.08) * sideLobe;
+        float teardrop = pow(sin(along * 3.14159265), 0.75) * (1.0 - smoothstep(0.58, 0.98, along));
+        float widthEnv = max(0.015, 0.42 * teardrop);
+        float d = abs(across) / widthEnv;
+        float jetCore = exp(-d * d * 4.6) * teardrop;
+        float hot = exp(-along * 5.8) * exp(-d * d * 7.5) * smoothstep(0.0, 0.08, along);
+        float intensity = (jetCore + hot) * uFlash;
+        if (intensity < 0.012) discard;
+        vec3 col = vec3(5.0, 4.1, 2.6) * hot + vec3(3.3, 1.32, 0.20) * jetCore;
         gl_FragColor = vec4(col * uFlash, clamp(intensity, 0.0, 1.0));
       }
     `
@@ -324,26 +499,26 @@ function createMuzzleBurstMaterial(axialJet: boolean): THREE.ShaderMaterial {
         if (r > 0.98) discard;
         float ang = atan(p.y, p.x) + uSeed;
 
-        // 6 tapered supersonic muzzle brake gas fins + 4 secondary prongs (zero flat yellow disc!)
-        float fin6 = pow(abs(cos(ang * 3.0)), 9.0) * exp(-r * 2.45);
-        float fin4 = pow(abs(sin(ang * 2.0 + 0.55)), 13.0) * exp(-r * 3.10) * 0.72;
-        float core = exp(-r * 10.5);
-        float corona = exp(-r * 4.2) * 0.42;
+        // 6 razor-sharp supersonic muzzle-brake star spikes + 6 secondary needle spikes + detached hot embers
+        float spikeMain = pow(abs(cos(ang * 3.0)), 22.0) * exp(-r * 2.15) * smoothstep(0.02, 0.16, r);
+        float spikeDiag = pow(abs(sin(ang * 3.0 + 0.52)), 28.0) * exp(-r * 2.95) * 0.78;
+        float fineProngs = pow(abs(cos(ang * 7.0 - 0.3)), 34.0) * exp(-r * 3.4) * 0.52;
+        float core = exp(-r * 13.5);
+        float corona = exp(-r * 5.6) * 0.32;
 
-        // Radial spark streaks
-        float sector = floor((ang + 3.14159) / 0.19635);
+        float sector = floor((ang + 3.14159) / 0.15708);
         float spRand = hash12(vec2(sector, floor(uSeed * 10.0)));
-        float sparkPos = 0.28 + spRand * 0.56;
-        float spark = step(0.62, spRand) * exp(-abs(r - sparkPos) * 34.0) * pow(abs(cos(ang * 16.0)), 18.0) * 1.35;
+        float sparkPos = 0.32 + spRand * 0.54;
+        float spark = step(0.58, spRand) * exp(-abs(r - sparkPos) * 42.0) * pow(abs(cos(ang * 20.0)), 26.0) * 1.65;
 
-        float edgeFade = 1.0 - smoothstep(0.72, 0.98, r);
-        float mask = (core * 1.4 + fin6 * 1.35 + fin4 + corona + spark) * edgeFade * uFlash;
-        if (mask < 0.008) discard;
+        float edgeFade = 1.0 - smoothstep(0.68, 0.98, r);
+        float mask = (core * 1.55 + spikeMain * 1.75 + spikeDiag * 1.15 + fineProngs + corona + spark) * edgeFade * uFlash;
+        if (mask < 0.010) discard;
 
-        vec3 col = vec3(5.2, 4.4, 2.9) * core
-                 + vec3(3.4, 1.45, 0.26) * (fin6 + fin4)
-                 + vec3(2.1, 0.72, 0.12) * corona
-                 + vec3(4.4, 2.6, 0.95) * spark;
+        vec3 col = vec3(5.8, 4.8, 3.2) * core
+                 + vec3(3.9, 1.55, 0.24) * (spikeMain + spikeDiag + fineProngs)
+                 + vec3(2.2, 0.68, 0.10) * corona
+                 + vec3(4.8, 2.9, 1.05) * spark;
         gl_FragColor = vec4(col * uFlash, clamp(mask, 0.0, 1.0));
       }
     `,
@@ -384,16 +559,17 @@ export class BallisticVfx {
     this.muzzleRadialMat = createMuzzleBurstMaterial(false);
     this.muzzleJetMat = createMuzzleBurstMaterial(true);
 
-    const radialGeo = new THREE.PlaneGeometry(0.26, 0.26);
+    const radialGeo = new THREE.PlaneGeometry(0.42, 0.42);
     const radialDisc = new THREE.Mesh(radialGeo, this.muzzleRadialMat);
-    radialDisc.position.set(0, 0, -0.015);
+    radialDisc.position.set(-0.012, 0.008, -0.025);
+    radialDisc.rotation.y = 0.22;
     radialDisc.renderOrder = 12;
     radialDisc.userData.noShadow = true;
 
-    const jetGeo = new THREE.PlaneGeometry(0.24, 0.16);
+    const jetGeo = new THREE.PlaneGeometry(0.22, 0.13);
     // Shift plane so U=0 starts at flash hider exit (z=0) and U=1 shoots forward along -Z
     jetGeo.rotateY(Math.PI * 0.5);
-    jetGeo.translate(0, 0, -0.12);
+    jetGeo.translate(0, 0, -0.11);
     const jetA = new THREE.Mesh(jetGeo, this.muzzleJetMat);
     const jetB = new THREE.Mesh(jetGeo, this.muzzleJetMat);
     jetA.rotation.z = Math.PI * 0.22;
@@ -410,7 +586,7 @@ export class BallisticVfx {
     trackMaterial(this.muzzleJetMat);
 
     // 2. Pooled high-velocity ballistic tracers (1 single InstancedMesh draw when active)
-    const tracerGeo = new THREE.BoxGeometry(0.009, 0.009, 1.0);
+    const tracerGeo = new THREE.BoxGeometry(0.0045, 0.0045, 1.0);
     const tracerMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.76, depthWrite: false });
     tracerMat.toneMapped = false;
     this.tracers = new THREE.InstancedMesh(tracerGeo, tracerMat, MAX_TRACERS);
@@ -655,14 +831,14 @@ export class BallisticVfx {
         let oy = impact.origin.y;
         let oz = -impact.origin.z;
         if (!observing && shot.actorId === player.id) {
-          // Visual-only barrel exit bridge from 1P weapon muzzle to authoritative impact.end
+          // Start 1P tracer 2.6m downrange so close-up 1P volumetric muzzle starburst is never crossed by a yellow box slab
           const cosY = Math.cos(cameraYaw), sinY = Math.sin(cameraYaw), cosP = Math.cos(cameraPitch), sinP = Math.sin(cameraPitch);
           const rightX = cosY, rightZ = sinY;
           const fwdX = sinY * cosP, fwdY = sinP, fwdZ = -cosY * cosP;
           const upX = -sinY * sinP, upY = cosP, upZ = cosY * sinP;
-          ox += rightX * 0.17 - upX * 0.14 + fwdX * 1.05;
-          oy += -upY * 0.14 + fwdY * 1.05;
-          oz += rightZ * 0.17 - upZ * 0.14 + fwdZ * 1.05;
+          ox += rightX * 0.14 - upX * 0.10 + fwdX * 2.65;
+          oy += -upY * 0.10 + fwdY * 2.65;
+          oz += rightZ * 0.14 - upZ * 0.10 + fwdZ * 2.65;
         } else {
           oy -= 0.16;
         }

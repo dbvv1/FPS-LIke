@@ -155,8 +155,8 @@ test('courtyard wall shader replaces 124x124 stretched stickers with world-metre
     assert.equal(shader.uniforms.aiPlasterOrm?.value, ormTex);
     assert.equal(shader.uniforms.aiPbrScale?.value, 0.96);
     assert.match(shader.fragmentShader, /worldX = vAiSurfaceUv\.x \* 4\.0/);
-    assert.match(shader.fragmentShader, /texture2D\(aiPlasterOrm, vAiSurfaceUv\)\.g/);
-    assert.match(shader.fragmentShader, /texture2D\(aiPlasterOrm, vAiSurfaceUv\)\.r/);
+    assert.match(shader.fragmentShader, /texture2D\(aiPlasterOrm, vAiActivePbrUv\)\.g/);
+    assert.match(shader.fragmentShader, /texture2D\(aiPlasterOrm, vAiActivePbrUv\)\.r/);
   } finally {
     binding.restore();
     wall.geometry.dispose();

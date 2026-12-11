@@ -102,15 +102,15 @@ export class CourtyardPbrPack {
         floor.map.anisotropy = aniso;
         floor.map.needsUpdate = true;
       }
-      floor.color.setHex(0xfff8ee);
+      floor.color.setHex(0xfff5e8);
       floor.bumpMap = null;
       floor.normalMap = groundNormal;
-      floor.normalScale.set(2.15, 2.15);
+      floor.normalScale.set(2.75, 2.75);
       floor.aoMap = groundOrm;
-      floor.aoMapIntensity = 0.42;
+      floor.aoMapIntensity = 0.48;
       floor.roughnessMap = groundOrm;
       floor.roughness = 0.90;
-      floor.envMapIntensity = 0.85;
+      floor.envMapIntensity = 0.82;
       floor.needsUpdate = true;
 
       // 2. All 10 courtyard walls & cover blocks (4m physical world-space cotangent normal + ORM)
