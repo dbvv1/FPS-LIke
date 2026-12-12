@@ -384,12 +384,16 @@ def build_operator_mesh(
     bm_gear = bmesh.new()
     bm_vis = bmesh.new()
 
-    # 1. Pelvis & Tactical Battle Belt + Drop-Leg Holster (y = 0.86 .. 1.04m)
+    # 1 & 2. Single Continuous Combat Jacket Torso + Pelvis Skirt (y = 0.82 .. 1.48m, zero waist split/pinch!)
     add_tangent_garment_limb(bm_bdu, [
-        ((0.0, 0.86, 0.00), 0.155, 0.112, 0.0),
-        ((0.0, 0.95, 0.00), 0.164, 0.118, 0.0),
-        ((0.0, 1.04, 0.00), 0.156, 0.115, 0.0),
-    ], bdu_key, sides=14)
+        ((0.0, 0.82, 0.00), 0.168, 0.122, 0.0),
+        ((0.0, 0.90, 0.00), 0.166, 0.120, 0.0),
+        ((0.0, 0.98, 0.00), 0.160, 0.117, 0.0),
+        ((0.0, 1.08, 0.01), 0.168, 0.122, 0.0),
+        ((0.0, 1.22, 0.01), 0.186, 0.132, 0.0),
+        ((0.0, 1.38, 0.00), 0.208, 0.136, 0.0),
+        ((0.0, 1.48, -0.01), 0.156, 0.104, 0.0),
+    ], bdu_key, sides=16, crease_amp=0.0038)
     add_bevel_box(bm_gear, (0.0, 0.97, 0.00), (0.355, 0.066, 0.258), 0.010, "boots_gear")        # Battle belt
     add_bevel_box(bm_gear, (0.0, 0.97, 0.132), (0.068, 0.056, 0.022), 0.004, "visor_gun")        # Cobra belt buckle
     add_bevel_box(bm_gear, (-0.176, 0.95, -0.04), (0.056, 0.115, 0.098), 0.008, "carrier")       # Rear dump pouch
@@ -397,16 +401,9 @@ def build_operator_mesh(
     add_bevel_box(bm_vis,  (0.192, 0.85, 0.00), (0.032, 0.055, 0.078), 0.005, "visor_gun")       # Holstered P9 grip
     add_bevel_box(bm_gear, (0.114, 0.77, 0.02), (0.148, 0.038, 0.196), 0.005, "boots_gear")      # Thigh retention strap
 
-    # 2. Structured Combat Jacket Torso + Beveled Crye JPC 2.0 Plate Carrier (y = 1.03 .. 1.48m)
     add_tangent_garment_limb(bm_bdu, [
-        ((0.0, 1.03, 0.00), 0.154, 0.114, 0.0),
-        ((0.0, 1.20, 0.01), 0.182, 0.130, 0.0),
-        ((0.0, 1.38, 0.00), 0.206, 0.134, 0.0),
-        ((0.0, 1.47, -0.01), 0.154, 0.102, 0.0),
-    ], bdu_key, sides=16)
-    add_tangent_garment_limb(bm_bdu, [
-        ((0.0, 1.46, -0.01), 0.070, 0.068, 0.0),
-        ((0.0, 1.55, 0.00), 0.062, 0.062, 0.0),
+        ((0.0, 1.44, -0.01), 0.074, 0.072, 0.0),
+        ((0.0, 1.55, 0.00), 0.064, 0.064, 0.0),
     ], "boots_gear", sides=12, crease_amp=0.0)  # Balaclava neck gaiter
 
     # Crisp Beveled Front & Rear SAPI Ballistic Armor Plates + Cummerbund + 3x 3D STANAG Magazine Pouches!
@@ -451,16 +448,18 @@ def build_operator_mesh(
     add_bevel_box(bm_gear, (0.0, 1.663, 0.092), (0.170, 0.013, 0.062), 0.003, "boots_gear")
     add_bevel_box(bm_gear, (0.0, 1.605, 0.092), (0.168, 0.013, 0.060), 0.003, "boots_gear")
 
-    # 4. Structured Cargo BDU Legs + Beveled Hard-Shell Knee Pads + Laced Combat Boots (y = 0.00 .. 0.90m)
+    # 4. Continuous Cargo BDU Legs tucked into Pelvis Skirt & Boot Cuffs + Hard-Shell Knee Pads (y = 0.00 .. 0.96m)
     for sgn in (-1.0, 1.0):
-        lx = sgn * 0.104
+        lx = sgn * 0.102
         add_tangent_garment_limb(bm_bdu, [
-            ((lx, 0.90, 0.00), 0.085, 0.088, 0.0),
-            ((lx, 0.71, 0.01), 0.081, 0.083, 0.04 * sgn),
-            ((lx, 0.51, 0.01), 0.068, 0.072, 0.0),
-            ((lx, 0.33, -0.01), 0.064, 0.068, 0.0),
-            ((lx, 0.14, -0.01), 0.054, 0.058, 0.0),
-        ], bdu_key, sides=14, crease_amp=0.0055)
+            ((lx * 0.85, 0.96, 0.00), 0.094, 0.096, 0.0),
+            ((lx, 0.84, 0.00), 0.088, 0.090, 0.0),
+            ((lx, 0.68, 0.01), 0.082, 0.084, 0.03 * sgn),
+            ((lx, 0.56, 0.01), 0.072, 0.076, 0.0),
+            ((lx, 0.48, 0.01), 0.069, 0.073, 0.0),
+            ((lx, 0.32, -0.01), 0.065, 0.069, 0.0),
+            ((lx, 0.10, -0.01), 0.056, 0.060, 0.0),
+        ], bdu_key, sides=14, crease_amp=0.0040)
         add_bevel_box(bm_bdu,  (lx + sgn * 0.076, 0.69, 0.01), (0.034, 0.168, 0.128), 0.006, bdu_key)      # Thigh cargo pocket
         add_bevel_box(bm_gear, (lx, 0.505, 0.076), (0.106, 0.126, 0.042), 0.011, "boots_gear", (-0.06, 0, 0))
         add_bevel_box(bm_gear, (lx, 0.505, 0.090), (0.082, 0.084, 0.026), 0.007, "carrier", (-0.06, 0, 0))
@@ -469,33 +468,29 @@ def build_operator_mesh(
         add_bevel_box(bm_gear, (lx, 0.048, 0.038), (0.104, 0.068, 0.228), 0.015, "boots_gear")
         add_bevel_box(bm_gear, (lx, 0.016, 0.038), (0.110, 0.032, 0.242), 0.006, "boots_gear")
 
-    # 5. Tangent-Aligned Combat Ready Arms + Shoulder IFF Brassards + Tactical Gloves
-    # Right Arm (`+X`): Shoulder (0.20, 1.41, 0.00) -> Elbow (0.25, 1.17, 0.13) -> Grip Hand (0.06, 1.19, 0.26)
+    # 5. Continuous Single-Tube Combat Ready Arms (Deltoid -> Elbow -> Wrist, zero elbow split!) + IFF Brassards + Gloves
+    # Right Arm (`+X`): Deltoid (0.165, 1.40, -0.01) -> Shoulder (0.21, 1.38, 0.02) -> Elbow (0.25, 1.17, 0.13) -> Wrist (0.062, 1.19, 0.258)
     add_tangent_garment_limb(bm_bdu, [
-        ((0.20, 1.41, 0.00), 0.062, 0.062, 0.0),
-        ((0.23, 1.29, 0.06), 0.056, 0.056, 0.1),
-        ((0.25, 1.17, 0.13), 0.050, 0.050, 0.2),
-    ], bdu_key, sides=12)
+        ((0.165, 1.40, -0.01), 0.068, 0.068, 0.0),
+        ((0.210, 1.36, 0.02), 0.062, 0.062, 0.05),
+        ((0.238, 1.26, 0.08), 0.055, 0.055, 0.12),
+        ((0.250, 1.17, 0.13), 0.051, 0.051, 0.16),
+        ((0.160, 1.18, 0.20), 0.045, 0.045, 0.08),
+        ((0.062, 1.19, 0.258), 0.039, 0.039, 0.0),
+    ], bdu_key, sides=14, crease_amp=0.0032)
     add_bevel_box(bm_bdu, (0.248, 1.34, 0.02), (0.032, 0.118, 0.094), 0.007, iff_key, (0, 0, -0.18))
-    add_tangent_garment_limb(bm_bdu, [
-        ((0.25, 1.17, 0.13), 0.048, 0.048, 0.0),
-        ((0.16, 1.18, 0.20), 0.044, 0.044, 0.1),
-        ((0.075, 1.19, 0.25), 0.038, 0.038, 0.0),
-    ], bdu_key, sides=12)
     add_bevel_box(bm_gear, (0.052, 1.19, 0.268), (0.064, 0.068, 0.078), 0.011, "carrier")
 
-    # Left Arm (`-X`): Shoulder (-0.20, 1.41, 0.00) -> Elbow (-0.23, 1.16, 0.16) -> Foregrip Hand (-0.01, 1.22, 0.45)
+    # Left Arm (`-X`): Deltoid (-0.165, 1.40, -0.01) -> Shoulder (-0.21, 1.37, 0.03) -> Elbow (-0.23, 1.16, 0.16) -> Wrist (-0.015, 1.22, 0.435)
     add_tangent_garment_limb(bm_bdu, [
-        ((-0.20, 1.41, 0.00), 0.062, 0.062, 0.0),
-        ((-0.22, 1.29, 0.08), 0.056, 0.056, -0.1),
-        ((-0.23, 1.16, 0.16), 0.050, 0.050, -0.2),
-    ], bdu_key, sides=12)
+        ((-0.165, 1.40, -0.01), 0.068, 0.068, 0.0),
+        ((-0.208, 1.36, 0.03), 0.062, 0.062, -0.05),
+        ((-0.224, 1.26, 0.10), 0.055, 0.055, -0.12),
+        ((-0.230, 1.16, 0.16), 0.051, 0.051, -0.16),
+        ((-0.120, 1.19, 0.31), 0.045, 0.045, -0.08),
+        ((-0.015, 1.22, 0.435), 0.039, 0.039, 0.0),
+    ], bdu_key, sides=14, crease_amp=0.0032)
     add_bevel_box(bm_bdu, (-0.244, 1.34, 0.03), (0.032, 0.118, 0.094), 0.007, iff_key, (0, 0, 0.18))
-    add_tangent_garment_limb(bm_bdu, [
-        ((-0.23, 1.16, 0.16), 0.048, 0.048, 0.0),
-        ((-0.12, 1.19, 0.31), 0.044, 0.044, -0.1),
-        ((-0.025, 1.22, 0.42), 0.038, 0.038, 0.0),
-    ], bdu_key, sides=12)
     add_bevel_box(bm_gear, (-0.004, 1.22, 0.450), (0.066, 0.064, 0.082), 0.011, "carrier")
 
     # 6. Crisp Multi-Part Held 3P RX-24 Tactical Carbine (pointing strictly along `+gf` -> `-Z` in Three.js!)
@@ -553,9 +548,9 @@ def build_operator_mesh(
             sl2 = max(seg.length_squared, 1e-8)
             t = max(0.0, min(1.0, (p - b0).dot(seg) / sl2))
             d = max(0.0, (p - (b0 + seg * t)).length - rad * 0.45)
-            ws.append((bn, math.exp(-30.0 * d)))
+            ws.append((bn, math.exp(-14.0 * d)))
         ws.sort(key=lambda it: it[1], reverse=True)
-        top = ws[:3]
+        top = ws[:4]
         sw = sum(w for _, w in top) or 1.0
         for bn, w in top:
             if w / sw > 0.01:

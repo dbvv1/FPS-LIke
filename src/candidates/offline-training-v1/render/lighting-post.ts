@@ -109,7 +109,13 @@ export function createLightingPost(renderer:THREE.WebGLRenderer,scene:THREE.Scen
         c+=bloom;
         float l=dot(c,vec3(.2126,.7152,.0722));
         vec3 balance=mix(vec3(.95,1.0,1.025),vec3(1.025,1.0,.97),smoothstep(.04,.65,l));
-        gl_FragColor=vec4(max(c*balance,vec3(0.0)),source.a);}`
+        vec3 graded=max(c*balance,vec3(0.0));
+        // Triangular Interleaved Gradient Noise dither breaks 8-bit sRGB sky/fog color banding
+        float d1=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715))));
+        float d2=fract(52.9829189*fract(dot(gl_FragCoord.xy+vec2(19.0,37.0),vec2(0.06711056,0.00583715))));
+        float tri=(d1+d2)-1.0;
+        vec3 ditherAmp=max(graded*0.0045,vec3(0.0008));
+        gl_FragColor=vec4(max(graded+vec3(tri)*ditherAmp,vec3(0.0)),source.a);}`
   });
   const output=new OutputPass();
   const depthOnly=new THREE.MeshDepthMaterial({colorWrite:false});

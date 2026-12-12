@@ -59,21 +59,29 @@ float fbm(vec2 p) {
   return value;
 }
 
+float skyIgnDither(vec2 fragCoord) {
+  float n1 = fract(52.9829189 * fract(dot(fragCoord, vec2(0.06711056, 0.00583715))));
+  float n2 = fract(52.9829189 * fract(dot(fragCoord + vec2(17.0, 31.0), vec2(0.06711056, 0.00583715))));
+  return (n1 + n2) - 1.0; // Triangular [-1, 1] PDF for zero-banding 8-bit sky gradients
+}
+
 void main() {
   vec3 direction = normalize(vSkyDirection);
+  float dither = skyIgnDither(gl_FragCoord.xy) * (1.25 / 255.0);
   if (uHasEquirect > 0.5) {
     float phi = atan(direction.z, direction.x);
     float theta = asin(clamp(direction.y, -1.0, 1.0));
     vec2 eqUv = vec2(phi / 6.28318530718 + 0.5, theta / 3.14159265359 + 0.5);
     vec3 hdr = texture2D(uEquirectMap, eqUv).rgb;
-    // Preserve high-frequency 2048x1024 cumulus HDR cloud structure & crisp blue sky depth
-    vec3 domeCol = hdr / (vec3(1.0) + hdr * 0.14);
+    // Keep linear HDR sky gradient uncompressed before OutputPass ACES (soft-shoulder only extreme sun > 3.5)
+    vec3 domeCol = min(hdr, vec3(3.5)) + max(hdr - vec3(3.5), vec3(0.0)) * 0.25;
     float elev = clamp(direction.y, 0.0, 1.0);
     vec3 rayleigh = mix(vec3(0.76, 0.81, 0.86), vec3(0.18, 0.41, 0.76), pow(elev, 0.62));
     float haze = pow(1.0 - elev, 5.2);
     domeCol = mix(domeCol, rayleigh, 0.04 + haze * 0.12);
     float sunDot = max(dot(direction, normalize(uSunDirection)), 0.0);
     domeCol += uSunColor * (pow(sunDot, 14.0) * 0.12 + pow(sunDot, 220.0) * 0.68);
+    domeCol += vec3(dither) * max(domeCol, vec3(0.15));
     gl_FragColor = vec4(max(domeCol, vec3(0.0)), 1.0);
     return;
   }
@@ -96,6 +104,7 @@ void main() {
   float sun = max(dot(direction, normalize(uSunDirection)), 0.0);
   colour = mix(colour, uSunColor, pow(sun, 4.0) * 0.14);
   colour += uSunColor * pow(sun, 320.0) * 1.35;
+  colour += vec3(dither) * max(colour, vec3(0.15));
 
   gl_FragColor = vec4(max(colour, vec3(0.0)), 1.0);
 }`;
