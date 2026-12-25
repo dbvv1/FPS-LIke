@@ -95,11 +95,13 @@ export class View {
   private textures = new Set<THREE.Texture>();
   private dressingTextures = new Set<THREE.Texture>();
   private readonly captureSize?: { width: number; height: number };
+  private readonly strictRelayCapture:boolean;
   private rolesDirty = true;
   private lastArtState = '';
   private lastMaterialState = '';
   private lastPbrState = '';
   private shadersWarmed = false;
+  private relayCaptureShaderFailed = false;
   private swayYawPrev = NaN;
   private swayPitchPrev = NaN;
   private swayX = 0;
@@ -111,11 +113,12 @@ export class View {
   private trauma = 0;
   private traumaShotCount = 0;
   private traumaPrevHp = 100;
-  constructor(canvas: HTMLCanvasElement, captureSize?: { width: number; height: number }) {
-    this.captureSize = captureSize;
+  constructor(canvas: HTMLCanvasElement, captureSize?: { width: number; height: number }, strictRelayCapture=false) {
+    this.captureSize = captureSize;this.strictRelayCapture=strictRelayCapture;
     this.geometries.add(this.flash.geometry); this.materials.add(this.flash.material);
     try {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: !!captureSize });
+    if(this.strictRelayCapture)this.renderer.debug.onShaderError=()=>{this.relayCaptureShaderFailed=true;};
     this.renderer.setPixelRatio(captureSize ? 1 : Math.min(devicePixelRatio, 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     if (this.dressing) {
@@ -1030,7 +1033,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
     }
     this.environmentPresented = this.environment; this.artPresented = this.art?.info.state === 'ready';
     this.pbrPresented = (!this.pbrPack || this.pbrPack.settled) && (!this.archKit || this.archKit.settled) && (!this.sky || this.sky.settled) && (!this.tacticalAssets || this.tacticalAssets.settled);
-    if (this.pbrPresented && !this.shadersWarmed) {
+    if (!this.strictRelayCapture && this.pbrPresented && !this.shadersWarmed) {
       this.shadersWarmed = true;
       const r = this.renderer as THREE.WebGLRenderer & { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown> };
       if (typeof r.compileAsync === 'function') {
@@ -1039,6 +1042,17 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
         r.compile(this.scene, this.camera);
       }
     }
+  }
+  // Called only by the explicit fixed-camera capture, never ordinary gameplay.
+  get relayCaptureEvidence(){
+    return {skySettled:this.sky?.settled===true,environmentBound:!!this.scene.environment&&this.scene.environment===this.sky?.environment?.texture,shaderFailed:this.relayCaptureShaderFailed};
+  }
+  async compileRelayCapture(){
+    if(!this.strictRelayCapture)throw new Error('Not a relay quality capture');
+    this.syncSceneRoles();
+    // Promise resolution is only completion; capture checks actual LINK_STATUS
+    // and the subsequent draws (including post-process programs).
+    await this.renderer.compileAsync(this.scene,this.camera);
   }
   private createFallbackOperatorMesh(friendly: boolean): THREE.Mesh {
     if (!this.operatorMat) {

@@ -12,11 +12,16 @@ import { preview } from 'vite';
 import { PNG } from 'pngjs';
 import { captureBuildInvocation } from './capture-support.ts';
 import { QUALITY_SHOTS, qualityPairQuery, validatePairQuery, DEFAULT_PAIR_QUERY, validateQualityShot, comparableQualityShot } from './quality-pair-support.ts';
-const { values } = parseArgs({ options: { sha: { type: 'string' }, commit: { type: 'string' }, query: { type: 'string' }, 'candidate-query': { type: 'string' }, out: { type: 'string' } } });
+const { values } = parseArgs({ options: { sha: { type: 'string' }, commit: { type: 'string' }, query: { type: 'string' }, 'candidate-query': { type: 'string' }, pair: { type: 'string' }, renderer: { type: 'string' }, out: { type: 'string' } } });
 assert.ok(!values.sha || !values.commit || values.sha === values.commit, '--sha and --commit must agree');
 const commit = values.commit ?? values.sha;
 assert.match(commit ?? '', /^[a-f0-9]{40}$/, '--commit (or --sha) requires the exact full source SHA');
-const queries = { default: validatePairQuery(values.query ?? DEFAULT_PAIR_QUERY, 'default'), materials: validatePairQuery(values['candidate-query'] ?? DEFAULT_PAIR_QUERY + '&materials=ai-courtyard-full-v1', 'materials') };
+assert.ok(!values.pair||values.pair==='relay-panels','Unknown pair');
+const relay=values.pair==='relay-panels';
+const renderer=values.renderer??'software';assert.ok(renderer==='software'||(relay&&renderer==='gpu'),'GPU mode is available only for relay pair');
+const variants=relay?['relay-a','relay-b']:['default','materials'];
+const shots=relay?['courtyard-gap']:QUALITY_SHOTS;
+const queries=relay?Object.fromEntries(variants.map((variant,i)=>{const defaults=new URLSearchParams(qualityPairQuery('courtyard-gap',variant));defaults.delete('qualityCapture');return [variant,validatePairQuery((i===0?values.query:values['candidate-query'])??`?${defaults}`,variant)];})): { default: validatePairQuery(values.query ?? DEFAULT_PAIR_QUERY, 'default'), materials: validatePairQuery(values['candidate-query'] ?? DEFAULT_PAIR_QUERY + '&materials=ai-courtyard-full-v1', 'materials') };
 assert.ok(values.out, '--out requires a new output directory');
 assert.notEqual(process.env.FPS_CLOUD_NO_SANDBOX, '1', 'Local runner keeps Chromium sandbox');
 const root = fileURLToPath(new URL('..', import.meta.url)), output = resolve(values.out);
@@ -25,7 +30,7 @@ const source = () => ({ commit: git('rev-parse', 'HEAD'), tree: git('rev-parse',
 const before = source(); assert.equal(before.commit, commit); assert.equal(before.changes, '', 'Tracked source must be clean');
 await mkdir(output, { recursive: false }); // Refuse an old or concurrent output, never overwrite.
 const hash = data => createHash('sha256').update(data).digest('hex');
-const report = { passed: false, source: before, nodeVersion: process.version, queries, startedAt: new Date().toISOString(), shots: [], errors: [], warnings: [], cleanup: {}, buildFiles: [] };
+const report = { passed: false, source: before, nodeVersion: process.version, queries, ...(relay?{pair:values.pair,rendererMode:renderer,scope:renderer==='gpu'?'GPU HDR/IBL requested; first-frame evidence only':'software first-frame diagnostic; HDR loaded but IBL deliberately unbound'}:{}), startedAt: new Date().toISOString(), shots: [], errors: [], warnings: [], cleanup: {}, buildFiles: [] };
 let browser, server;
 try {
   const build = captureBuildInvocation(process.platform, process.env.ComSpec);
@@ -37,14 +42,14 @@ try {
   server = await preview({ configFile: false, root, build: { outDir: 'web-dist' }, preview: { host: '127.0.0.1', port: 0, open: false } });
   const addr = server.httpServer.address(); assert.ok(addr && typeof addr !== 'string');
   const base = `http://127.0.0.1:${addr.port}/`;
-  report.launch = { headless: true, chromiumSandbox: true, ignoreDefaultArgs: ['--enable-unsafe-swiftshader'], args: ['--use-angle=swiftshader'], ...(process.env.FPS_CAPTURE_CHROMIUM ? { executablePath: process.env.FPS_CAPTURE_CHROMIUM } : { channel: 'chromium' }) };
+  report.launch = { headless: true, chromiumSandbox: true, ignoreDefaultArgs: ['--enable-unsafe-swiftshader'], args: renderer==='gpu'?['--enable-gpu']:['--use-angle=swiftshader'], ...(process.env.FPS_CAPTURE_CHROMIUM ? { executablePath: process.env.FPS_CAPTURE_CHROMIUM } : { channel: 'chromium' }) };
   browser = await chromium.launch(report.launch); report.chromiumVersion = browser.version();
   browser.on('disconnected', () => { report.cleanup.browserDisconnected = true; });
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'UTC' });
   await context.route('**/*', route => new URL(route.request().url()).origin === new URL(base).origin ? route.continue() : route.abort());
-  for (const shot of QUALITY_SHOTS) {
+  for (const shot of shots) {
     let previousVariant;
-    for (const variant of ['default', 'materials']) {
+    for (const variant of variants) {
       let first;
       for (let repeat = 1; repeat <= 2; repeat++) {
         const page = await context.newPage(), errors = [];
@@ -54,12 +59,17 @@ try {
         await page.goto(url, { waitUntil: 'domcontentloaded' });
         await page.waitForFunction(() => window.__shot?.ready || window.__shot?.error, null, { timeout: 120000 });
         const meta = await page.evaluate(() => window.__shot);
-        validateQualityShot(meta, shot, variant);
+        validateQualityShot(meta, shot, variant, renderer);
         await page.locator('#boot').waitFor({ state: 'hidden' });
         await page.waitForTimeout(150);
         assert.deepEqual(await page.evaluate(() => window.__shot), meta, 'Frozen shot changed with wall time');
         const bytes = Buffer.from(meta.pngDataUrl.split(',')[1], 'base64'), png = PNG.sync.read(bytes);
         assert.equal(png.width, 1280); assert.equal(png.height, 720);
+        if(relay){
+          const [r,g,b]=png.data;let nonUniform=false;
+          for(let i=4;i<png.data.length;i+=4)if(png.data[i]!==r||png.data[i+1]!==g||png.data[i+2]!==b){nonUniform=true;break;}
+          assert.ok(nonUniform,'Relay capture PNG is uniform; no visible frame evidence');
+        }
         const comparable = comparableQualityShot(meta), rgbaSha256 = hash(png.data);
         const file = `${shot}-${variant}-${repeat}`;
         const { pngDataUrl, ...metadata } = meta;

@@ -56,3 +56,17 @@
 V3 用真实自包含 GLB 替换**静态三件贴面**，不改变墙、模拟、碰撞、地面导向、动态状态灯及音频/HUD；两面绕 Y 轴正反安装，宽 1.93m、高 .59m、外伸 ≤.047m（旧程序化面板包络内），与现有动态灯位置独立。资产通过真实 GLTFLoader 解码、一次性检查 3 个挂点/材质/UV/三角形/包络，成功后才隐藏 A 静态面板。保留 A 直至返回 `ready`，失败、超时（12s）、离场、迟到回调均有回退或资源释放。`fpsClient.state().relayPilot.panels` 仅在明确 V3 入口报告 `loading` / `ready` / `fallback` / `disposed`；`ready` 只证明已解码、校验、两面挂进 scene，**不证明用户看得到或 WebGL 已成功绘制**。等待 `ready` 且 pbr pack/arch/sky/models 均非 fallback 再进行真实画面验收。保留 GLB 自带粗糙度/金属度/铭牌贴图，不让 courtyard shutter 通道覆盖；语义只来自原 live 状态，不将棚拍灯烘焙到模型。
 
 源/运行：[资产说明、再生脚本、许可、GLB、像素和几何证据](../../assets/environment/relay-panels-v3/README.md)。独立 Blender CPU 同机位 3D 产品图对比接受 V3（实物构造改善，非游戏实景），运行中不加载评审图。此提交仅验证固定 GLB 二进制解码（Node 图像接口替身 + 实际 PNG 解码）、View 接线/终局/reset/资源释放及生产构建；没有真实浏览器/GPU/录音/连续画面与帧耗结果，**不得据此换默认**。
+
+### 固定首帧 A/B 收集（现有质量 runner，仅采集模式）
+
+在具备合法 Chromium/WebGL2 的**已授权**验收环境，对准确提交和干净 checkout 使用原 runner 的独立 relay 模式。以下不要求使用本机、不自动部署：
+
+```sh
+node --import tsx tools/capture-quality-pair.mjs --commit <40位实际HEAD> --pair relay-panels --renderer gpu --out relay-panels-ab
+```
+
+`--renderer software` 仅为软件 WebGL2 诊断模式，不能冒充 GPU HDR/IBL 或最终美术验收。原命令不带 `--pair` 仍保留原材料 A/B。relay 模式自动固定同一 `courtyard-gap` 机位、种子/120 tick、1280×720 DPR1、同一次生产 build；A/B 仅相差 `relayPanels=relay-panels-v3`，每边重复一次用于稳定性。传入 `--query`/`--candidate-query` 时严格验证完整参数，不接受其他场景、视角或混合改动。
+
+只在该固定采集入口额外等待：原 art/全材质、14 张 PBR pack 贴图、建筑批次、HDR/PMREM、全部目标模型及 B 的实际双面 GLB 资源均 non-fallback。先画一张不发布的准备帧以建立实际可见场景和后处理程序，再等待显式编译完成；检查真实 WebGL program LINK_STATUS、shader error、context loss、GL error 和正 draw calls，12 个固定预热绘制完成后才允许 `window.__shot.ready`/PNG。runner 拒绝均匀色的 PNG，核同镜头/状态/渲染环境和重复结果。不是用 `pbrPresented=settled` 或普通入口提前置位的 compile flag 当成功。
+
+`relayCapture.environmentBound` 记录实际天空 PMREM 是否绑定场景，GPU 模式必须为 true 且 renderer 识别到 GPU；软件路径按现有游戏有意省略 IBL，即使 HDR 资源成功加载，必须为 false。软件 A/B 只能作布局/渲染功能诊断。未测试真实 Chromium/GPU、未看游戏实景：当前云端 Chromium CDN 明确拒绝且预览本机连接不可用，不绕过。此 runner 的接口替身负例和生产构建不等同真实跑通，不能据此改默认或评判画质。
