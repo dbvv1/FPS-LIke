@@ -43,14 +43,19 @@ class Source extends Node {
   buffer: {samples:Float32Array}|null=null; onended:(()=>void)|null=null;
   stopped=false;
   constructor(private owner:Context){super();}
-  start(){this.owner.started.push(this);}
+  start(){
+    if(this.owner.rejectRelay && this.buffer?.samples.length===synthesize(this.owner.rejectRelay,'rifle',this.owner.sampleRate).length){
+      this.owner.rejectRelay=null; throw new Error('injected optional relay source failure');
+    }
+    this.owner.started.push(this);
+  }
   stop(){this.stopped=true;this.onended?.();}
 }
 class Context {
   static last: Context;
   sampleRate=48000;state='running';destination=new Node(); started:Source[]=[];
   capture=new Node() as Node & {stream:{getTracks:()=>{stop:()=>void}[]}};
-  stoppedTracks=0;closed=0;
+  stoppedTracks=0;closed=0;rejectRelay:'relay-start'|'relay-confirm'|null=null;
   constructor(){Context.last=this;this.capture.stream={getTracks:()=>[{stop:()=>{this.stoppedTracks++;}}]};}
   createBuffer(_ch:number,length:number){return {length,samples:new Float32Array(),copyToChannel(x:Float32Array){this.samples=x.slice();}};}
   createBufferSource(){return new Source(this);}
@@ -104,7 +109,7 @@ test('real game interaction events feed one optional output bus; lifecycle consu
     change(true);update();
     const beforePause=heard().length;
     sound.pauseRelayFeedback();hudTracker.reset();
-    change(false);update();sound.resumeRelayFeedback();hudTracker.reset();update();
+    change(false);update();sound.resumeRelayFeedback(game.state,game.state.actors.find(a=>a.id===playerId)!);hudTracker.seed(game.state,game.state.actors.find(a=>a.id===playerId)!);update();
     assert.equal(heard().length,beforePause,'pause and resumed snapshot cannot replay relay cue');
     assert.ok(ctx.started.filter(isRelay).every(s=>s.stopped));
 
@@ -184,5 +189,61 @@ test('closed route retains original local plant cue, original gain and direct sp
     assert.equal(sound.diagnostics.voices.find(v=>v.cue==='plant')?.baseGain,.28);
     assert.equal(sound.relayMixedAudioStream,null);
     assert.ok(ctx.started.every(s=>hasRoute(s,ctx.destination)&&!hasRoute(s,ctx.capture)));
+  }finally{sound.dispose();game.dispose();globalThis.AudioContext=old;}
+});
+
+test('actual first tick after resume: local start admitted once at original priority, continued interaction does not replay',async()=>{
+  const old=globalThis.AudioContext;globalThis.AudioContext=Context as unknown as typeof AudioContext;
+  const game=await Game.create(7,[{id:'carrier',team:'amber',position:{x:0,y:0,z:10}},{id:'player',team:'blue',position:{x:1,y:0,z:10}}],{plantTicks:1,bombTicks:60,defuseTicks:30});
+  const sound=new Soundscape('baseline',true), tracker=new RelayFeedbackTracker();
+  const snap=()=>{const state=game.state;return {state,player:state.actors.find(x=>x.id==='player')!};};
+  const update=()=>{const {state,player}=snap();sound.update(state,player,0,[]);return tracker.advance(state,player);};
+  const resume=()=>{const {state,player}=snap();sound.resumeRelayFeedback(state,player);tracker.seed(state,player);};
+  try{
+    await sound.unlock();game.step([{actorId:'carrier',type:'interact',held:true}]);assert.equal(game.state.bomb.planted,true);
+    resume();game.step([{actorId:'player',type:'interact',held:true}]);
+    assert.equal(update().cue,'relay-start');
+    assert.equal(sound.history.filter(x=>x.cue==='relay-start').length,1);assert.equal(sound.history.filter(x=>x.cue==='defuse').length,0);
+    const initial=sound.diagnostics.voices.find(x=>x.cue==='relay-start')!;
+    assert.equal(initial.tier,1);assert.equal(initial.baseGain,.28);
+    sound.pauseRelayFeedback();tracker.reset();resume();
+    game.step();assert.equal(update().cue,null);
+    assert.equal(sound.history.filter(x=>x.cue==='relay-start'||x.cue==='defuse').length,1);
+    game.step([{actorId:'player',type:'interact',held:false}]);update();
+    Context.last.rejectRelay='relay-start';
+    game.step([{actorId:'player',type:'interact',held:true}]);update();update();
+    assert.equal(sound.history.filter(x=>x.cue==='relay-start').length,1);
+    assert.equal(sound.history.filter(x=>x.cue==='defuse').length,1);
+    assert.equal(sound.diagnostics.voices.some(x=>x.cue==='relay-start'),false);
+    const legacy=sound.diagnostics.voices.find(x=>x.cue==='defuse')!;
+    assert.equal(legacy.tier,1);assert.equal(legacy.baseGain,.28);
+  }finally{sound.dispose();game.dispose();globalThis.AudioContext=old;}
+});
+test('remote first-tick defuse retains the original spatial event, no local relay cue',async()=>{
+  const old=globalThis.AudioContext;globalThis.AudioContext=Context as unknown as typeof AudioContext;
+  const game=await Game.create(7,[{id:'player',team:'amber',position:{x:0,y:0,z:10}},{id:'remote',team:'blue',position:{x:1,y:0,z:10}}],{plantTicks:1,bombTicks:60,defuseTicks:30});
+  const sound=new Soundscape('baseline',true);
+  try {
+    await sound.unlock();game.step([{actorId:'player',type:'interact',held:true}]);
+    const initial=game.state;sound.resumeRelayFeedback(initial,initial.actors.find(x=>x.id==='player')!);
+    game.step([{actorId:'remote',type:'interact',held:true}]);
+    const state=game.state;sound.update(state,state.actors.find(x=>x.id==='player')!,0,[]);
+    assert.equal(sound.history.filter(x=>x.cue==='defuse').length,1);
+    assert.equal(sound.history.filter(x=>x.cue.startsWith('relay-')).length,0);
+    assert.equal(sound.diagnostics.voices.find(x=>x.cue==='defuse')?.tier,1);
+  }finally{sound.dispose();game.dispose();globalThis.AudioContext=old;}
+});
+test('failed local plant confirmation preserves one original cue and priority',async()=>{
+  const old=globalThis.AudioContext;globalThis.AudioContext=Context as unknown as typeof AudioContext;
+  const game=await makeGame(),sound=new Soundscape('baseline',true);
+  const update=()=>{const s=game.state;sound.update(s,s.actors.find(a=>a.id===playerId)!,0,[]);};
+  try{
+    await sound.unlock();const s=game.state;sound.resumeRelayFeedback(s,s.actors.find(a=>a.id===playerId)!);
+    game.step([{actorId:playerId,type:'interact',held:true}]);update();Context.last.rejectRelay='relay-confirm';
+    for(let i=0;i<7;i++){game.step();update();}
+    update();assert.equal(game.state.bomb.planted,true);
+    assert.equal(sound.history.filter(x=>x.cue==='relay-confirm').length,0);
+    assert.equal(sound.history.filter(x=>x.cue==='plant').length,1);
+    assert.equal(sound.diagnostics.voices.find(x=>x.cue==='plant')?.baseGain,.28);
   }finally{sound.dispose();game.dispose();globalThis.AudioContext=old;}
 });

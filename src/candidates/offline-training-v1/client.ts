@@ -261,7 +261,7 @@ try {
     const current = cachedState ?? (cachedState = game.state);
     previousState = null; running = locked && current.phase === 'live'; debugDirty = true;
     if (!running) { sound.pauseRelayFeedback?.(); hud.pauseRelayFeedback?.(); }
-    else { sound.resumeRelayFeedback?.(); hud.resumeRelayFeedback?.(); }
+    else { const local = player(current); sound.resumeRelayFeedback?.(current, local); hud.resumeRelayFeedback?.(current, local); }
     resumeWall = running ? performance.now() : null;
     hud.menu(!running && resultRevealAt === null, current, player(current));
   }, text => hud.message(text), () => sensitivity.value);

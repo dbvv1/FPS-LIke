@@ -9,12 +9,18 @@ export function relayFeedbackEnabled(search: string) {
 export type RelayLocalCue = 'relay-start' | 'relay-cancel';
 type LocalAction = NonNullable<GameState['interaction']>;
 /** Presentation-only observer. Never expose enemy interaction ownership or timing.
- * The first snapshot after reset/resume establishes a baseline, not an event.
+ * Resume seeds the baseline before the next real input tick.
  */
 export class RelayFeedbackTracker {
   private round: number | null = null;
   private last: LocalAction | null = null;
   private cancelUntil = 0;
+  seed(state: GameState, player: Actor) {
+    this.round = state.round;
+    const action = state.phase === 'live' && player.hp > 0 && state.interaction?.actorId === player.id ? state.interaction : null;
+    this.last = action ? { ...action } : null;
+    this.cancelUntil = 0;
+  }
   advance(state: GameState, player: Actor): { label: string; cue: RelayLocalCue | null } {
     const live = state.phase === 'live';
     const action = live && player.hp > 0 && state.interaction?.actorId === player.id ? state.interaction : null;

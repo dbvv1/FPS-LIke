@@ -84,6 +84,7 @@ type CandidateVoice = {
   wallCount: number;
   localReload: boolean;
   sourcePoint?: Vec3;
+  relayFallback?: CandidateVoice;
 };
 
 /** Classifies courtyard footstep acoustic material from world XZ coordinates. */
@@ -320,10 +321,13 @@ export class Soundscape {
     this.relayFeedback.reset();
     this.stopRelayVoices();
   }
-  resumeRelayFeedback() {
+  resumeRelayFeedback(state: GameState, player: Actor) {
     if (!this.relayFeedback) return;
+    if (state.round !== this.round) { this.reset(); this.round = state.round; }
     this.relayPaused = false;
-    this.relayFeedback.reset();
+    this.relayFeedback.seed(state, player);
+    this.lastSound = Math.max(this.lastSound, state.soundSequence - 1);
+    this.lastInteractionKey = state.interaction ? `${state.interaction.actorId}:${state.interaction.kind}:${state.interaction.since}` : '';
   }
 
   get resultAudioState() {
@@ -552,7 +556,7 @@ export class Soundscape {
       }
       const relayConfirm = this.relayFeedback && !this.relayPaused && self && player.hp > 0 && event.kind === 'plant' && state.phase === 'live';
       if (relayConfirm) this.stopRelayVoices();
-      const cue: Cue = relayConfirm ? 'relay-confirm' : event.kind === 'reload' ? 'reload-out' : event.kind;
+      const cue: Cue = event.kind === 'reload' ? 'reload-out' : event.kind;
       const candidate = this.buildCandidate(
         {
           cue,
@@ -562,7 +566,6 @@ export class Soundscape {
           self,
           enemy: !self && !friendly,
           localReload: self && event.kind === 'reload',
-          ...(relayConfirm ? { tier: 1 as const, baseVolume: .22 } : {}),
         },
         player,
         yaw,
@@ -570,7 +573,7 @@ export class Soundscape {
       );
       if (candidate) {
         if (friendly && candidate.occluded && candidate.distance > event.radius * 0.55) continue;
-        candidates.push(candidate);
+        candidates.push(relayConfirm ? { ...candidate, cue: 'relay-confirm', relayFallback: candidate } : candidate);
       }
     }
 
@@ -603,11 +606,12 @@ export class Soundscape {
       if (c) candidates.push(c);
     }
 
-    if (relayCue) {
+    const replacesDefuse = relayCue === 'relay-start' && defuseStarted && state.interaction?.actorId === player.id;
+    if (relayCue && !replacesDefuse) {
       const c = this.buildCandidate({ cue: relayCue, weapon: player.weapon, self: true, tier: 2, baseVolume: relayCue === 'relay-start' ? .17 : .15 }, player, yaw, MAP.walls);
       if (c) candidates.push(c);
     }
-    if (defuseStarted && !(this.relayFeedback && state.interaction?.actorId === player.id)) {
+    if (defuseStarted) {
       const selfDefuse = state.interaction?.actorId === player.id;
       const c = this.buildCandidate(
         { cue: 'defuse', weapon: player.weapon, position: state.bomb.position, radius: 50, self: selfDefuse, tier: 1 },
@@ -615,7 +619,7 @@ export class Soundscape {
         yaw,
         MAP.walls,
       );
-      if (c) candidates.push(c);
+      if (c) candidates.push(replacesDefuse ? { ...c, cue: 'relay-start', relayFallback: c } : c);
     }
 
     if (emitBeaconTick) {
@@ -778,11 +782,24 @@ export class Soundscape {
 
     for (let i = 0; i < candidates.length; i++) {
       const candidate = candidates[i]!;
-      if (!this.acquireSlot(candidate)) {
-        this.droppedByTier[candidate.tier]++;
-        continue;
+      if (candidate.cue.startsWith('relay-')) {
+        let started = false;
+        // Replacements retain priority and gain; no duplicate old cue.
+        if (this.acquireSlot(candidate)) {
+          try { this.startVoice(candidate, simTime); started = true; }
+          catch { /* failed optional source; fall back when an old cue exists */ }
+        }
+        if (!started && candidate.relayFallback && this.acquireSlot(candidate.relayFallback)) {
+          this.startVoice(candidate.relayFallback, simTime); started = true;
+        }
+        if (!started) this.droppedByTier[candidate.tier]++;
+      } else {
+        if (!this.acquireSlot(candidate)) {
+          this.droppedByTier[candidate.tier]++;
+          continue;
+        }
+        this.startVoice(candidate, simTime);
       }
-      this.startVoice(candidate, simTime);
     }
     this.applyDynamicDucking();
   }
@@ -965,14 +982,20 @@ export class Soundscape {
       filterNode,
     };
     this.voices.set(id, voice);
-    this.history.push({ cue: candidate.cue, weapon: candidate.weapon, time: simTime });
     source.onended = () => {
       if (this.voices.delete(id)) {
         this.disconnectVoice(voice);
         this.applyDynamicDucking();
       }
     };
-    source.start();
+    try { source.start(); }
+    catch(error) {
+      this.voices.delete(id);
+      source.onended = null;
+      this.disconnectVoice(voice);
+      throw error;
+    }
+    this.history.push({ cue: candidate.cue, weapon: candidate.weapon, time: simTime });
   }
 
   private stopAllVoices() {

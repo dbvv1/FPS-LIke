@@ -23,7 +23,7 @@ function setTacticalProgress(id: string, progress: number) {
 export class Hud {
   private relayFeedback = relayFeedbackEnabled(globalThis.location?.search ?? '') ? new RelayFeedbackTracker() : null;
   pauseRelayFeedback() { this.relayFeedback?.reset(); }
-  resumeRelayFeedback() { this.relayFeedback?.reset(); }
+  resumeRelayFeedback(state: GameState, player: Actor) { this.relayFeedback?.seed(state, player); }
   private lastHp = 100;
   private round = 0;
   private radar: TacticalRadar;
