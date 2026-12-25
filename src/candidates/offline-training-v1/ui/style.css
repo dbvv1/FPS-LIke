@@ -175,3 +175,5 @@
 #relay-recording-controls p{font-size:11px;line-height:1.4;color:#c1d2d0;margin:7px 0}
 #relay-recording-controls button,#relay-record-download{display:inline-block;padding:6px 8px;margin:3px 6px 3px 0;font-size:11px;border:1px solid #9bbcb34d;background:#142e39;color:#e7efdf;text-decoration:none}
 #relay-record-indicator{position:fixed;top:35px;right:80px;color:#ffe1ac;background:#152a31df;border:1px solid #e6bf7b6a;padding:4px 7px;font:600 10px/1.4 system-ui;pointer-events:none}
+
+.footnote .asset-credits{color:#8ee7d8;text-decoration:underline;text-underline-offset:2px}

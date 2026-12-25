@@ -1,5 +1,7 @@
 # AAA Rebuild Phase 1 (Round #5 Leapfrog 4–6 Closure) — True 2K Nano Banana PBR, 20-Joint 3P Combat Kinematics & Zero-Native HUD
 
+> Historical phase-design record, not current runtime specifications. Candidate `0afea4ac` was checked against actual binaries and manifest on 2026-12-25. The existing measurements and old sizes below are retained as history, not fresh evidence. See current [operator](../assets/characters/tactical-operator-v2/README.md), [first-person asset](../assets/weapons/rx24-aaa-v2/README.md), [architecture](../assets/environment/courtyard-kit-v2/README.md), and [PBR/HDR](../assets/environment/pbr-courtyard-v2/README.md) records: their GLBs are 3,505,812 / 4,969,484 / 272,988 bytes respectively; GLB extras declare 19,444 per operator / 38,088 total / 8,884 total, not independently counted geometry. The HDR file is 2048×1024, 711,024 bytes. Only concrete/ground/brick albedo is 2K; metal/wood is 1K, all normal/ORM maps are 1K. The legacy bundle size and attribution descriptions below are not current release clearance.
+
 ## 1. Objective & Anti-Toy Standard
 
 Phase 1 (closed through Round #5 Leapfrog 4–6) establishes the visual, geometric, material, kinematic, and acoustic foundation for Relay Yard (`offline-training-v1` WebGL2 tactical arena) aligned with Counter-Strike 2 / Valorant tactical courtyard benchmarks and the `a1dbv` Wave AAA-1..8 (`AT-01..AT-06`) specifications:

@@ -1,6 +1,7 @@
 # First-Person RX-24 Tactical Carbine & Forearm Armature Rig (`fp_rx24_rig.glb`)
 
 - **Authoring Toolchain**: Blender 4.5 LTS headless pipeline (`blender --background --python tools/blender/build_fp_arms_and_weapons.py`) + isotropic conformal 16-bit `KHR_mesh_quantization` & `EXT_meshopt_compression`.
-- **Geometry & Rig**: `33,868` beveled hard-surface & Catmull-Clark subdivided triangles bound to `FP_Armature` (`skins[0]`) with keyframed skeletal glTF clips (`idle`, `fire`, `reload`), canonical attachment sockets (`Muzzle_Socket`, `Sight_Aim_Socket`, `Grip_R_Socket`, `Mag_Grab_Socket`), beveled `p9-aaa-root` sidearm, and `relay-beacon-root`.
+- **Checked runtime GLB**: 4,969,484 bytes; SHA-256 `47a68a2e1945aa75bbbdffffe73a8812f3104a4c0203fb5866d55ca4bd1edf2e`; Khronos glTF Blender I/O v4.5.51; `asset.extras.totalTriangles` declares 38,088 (exporter metadata, not an independent triangle count).
+- **Geometry & Rig**: Beveled hard-surface & Catmull-Clark subdivided meshes bound to `FP_Armature` (`skins[0]`) with keyframed skeletal glTF clips (`idle`, `fire`, `reload`), canonical attachment sockets (`Muzzle_Socket`, `Sight_Aim_Socket`, `Grip_R_Socket`, `Mag_Grab_Socket`), beveled `p9-aaa-root` sidearm, and `relay-beacon-root`.
 - **PBR Atlas**: Embedded `1024x1024` 6-zone BaseColor, OpenGL `+Y` Tangent-Space Normal, and Packed Linear ORM (`R=AO, G=Roughness, B=Metallic`).
-- **License**: `CC0 1.0` procedural/Blender original build (see [LICENSE.md](LICENSE.md)).
+- **License**: Mixed source-specific CC0 1.0 and CC BY 4.0 attribution is recorded in [LICENSE.md](LICENSE.md), including DJMaesen. Do not call the entire runtime GLB CC0 or wholly original: the input versions, source licenses and exact relationship to this GLB remain independently unverified. The exporter pipeline metadata is not proof of an original-only build.

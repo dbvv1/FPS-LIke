@@ -1,5 +1,5 @@
 # Tactical Operator v2 (`tactical_operator.glb`)
 
-- **Triangles per Operator**: `25698` sculpted triangles (`OperatorFriendly` & `OperatorEnemy`).
-- **Reproducible Compiler**: `python tools/pbr-pipeline/build_tactical_assets.py`.
-- **License**: See [LICENSE.md](LICENSE.md) (`CC BY 4.0` BAMEN soldier + `CC0 1.0` carbine & stance).
+- **Checked runtime GLB**: 3,505,812 bytes; SHA-256 `cbf73f982f8891c0cfb51733aa9bf499ff7aea5af1c0e988c496c855b3f5e628`. Its embedded `asset.generator` is Khronos glTF Blender I/O v4.5.51, and `asset.extras.trianglesPerOperator` declares 19,444. This is exporter metadata, not an independently measured triangle count.
+- **Authoring provenance**: The repository contains `tools/blender/build_tactical_operator_blender.py` and `tools/pbr-pipeline/build_tactical_assets.py`. The latter expects an external upstream cache. The embedded metadata names a Blender 4.5.16 headless authoring workflow; neither a byte-identical rebuild nor the exact input versions and their relationship to this GLB have been verified.
+- **License**: Preserve all source-specific attribution in [LICENSE.md](LICENSE.md). The recorded mixed CC BY 4.0 / CC0 sources are repository declarations; independent upstream and exact input provenance remain unverified. Do not describe the entire output as CC0.
