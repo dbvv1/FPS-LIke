@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MAP } from '../content/map.js';
+import { RelayPanelAssets, RELAY_PANELS_ID, type RelayPanelLoad } from './relay-panel-assets.js';
 
 export const RELAY_PILOT_ID = 'relay-service-v1';
 export function relayPilotEnabled(search: string) {
@@ -8,6 +9,11 @@ export function relayPilotEnabled(search: string) {
   const exact = (key: string, value: string) => p.getAll(key).length === 1 && p.get(key) === value;
   return exact('relayPilot', RELAY_PILOT_ID) && exact('gameplay', 'offline-training-v1')
     && exact('environment', 'courtyard-v1') && exact('dressing', 'courtyard-dressing-v1');
+}
+
+export function relayPanelsEnabled(search: string) {
+  const p=new URLSearchParams(search);
+  return relayPilotEnabled(search) && p.getAll('relayPanels').length===1 && p.get('relayPanels')===RELAY_PANELS_ID;
 }
 
 type Tracker = {
@@ -20,13 +26,16 @@ type Tracker = {
  * The site-cover remains the only physical obstacle; panels are flush trim on its
  * existing faces, the inlaid guides are under 5 cm high. No new aiming occluders.
  */
-export function buildRelayStation(track: Tracker) {
+export function buildRelayStation(track: Tracker, panels?: { changed:()=>void; load?:RelayPanelLoad; timeoutMs?:number }) {
   const root = new THREE.Group();
   root.name = 'relay-service-v1';
   const geo: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [];
   const tex: THREE.Texture[] = [];
   const pieces = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const panelPieces = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const fallbackPanels: THREE.Mesh[] = [];
+  let panelSurface = false;
   const keep = <T extends THREE.Material>(m: T) => { mats.push(m); m.userData.standardDepthSafe=true; return m; };
   const hull = keep(new THREE.MeshStandardMaterial({ color: 0x414a4c, roughness: .64, metalness: .35 }));
   hull.userData.pbrRole = 'shutter'; // authored metal normal/ORM from the existing courtyard pack
@@ -41,8 +50,9 @@ export function buildRelayStation(track: Tracker) {
   const push = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, yaw = 0) => {
     if (yaw) g.rotateY(yaw);
     g.translate(x, y, z);
-    const list = pieces.get(m) ?? [];
-    list.push(g); pieces.set(m, list);
+    const batch=panels && panelSurface && m!==signal && m!==warning?panelPieces:pieces;
+    const list = batch.get(m) ?? [];
+    list.push(g); batch.set(m, list);
   };
   const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material, yaw = 0) =>
     push(new THREE.BoxGeometry(w,h,d),m,x,y,z,yaw);
@@ -52,6 +62,7 @@ export function buildRelayStation(track: Tracker) {
   try {
     // Two faces with the same designed hierarchy: large neutral identification,
     // bevel-like edge strips, recessed thermal grille and status light windows.
+    panelSurface=true;
     for (const side of [-1, 1]) {
       const faceZ = zCover + side * cover.half.z;
       const at = (d: number) => faceZ + side * d;
@@ -99,6 +110,7 @@ export function buildRelayStation(track: Tracker) {
         push(plane,label,x(.055),.405,at(.038),side===1?0:Math.PI);
       }
     }
+    panelSurface=false;
     // Exact-radius divided boundary, with a metal seat and four short light
     // sectors. Original site radius preserved; no new physical platform.
     for(let i=0;i<16;i++) {
@@ -126,7 +138,7 @@ export function buildRelayStation(track: Tracker) {
         box(.30,.005,.045,MAP.site.x+side*(2.25+step*.36),.016,centerZ+dir*.11,stencil,side*Math.PI*.5+dir*.48);
       }
     }
-    for(const [material, list] of pieces) {
+    for(const [map,isPanel] of [[pieces,false],[panelPieces,true]] as const) for(const [material, list] of map) {
       const normalized=list.map(g=>g.index ? g.toNonIndexed() : g.clone());
       const merged=mergeGeometries(normalized);
       normalized.forEach(g=>g.dispose());
@@ -135,7 +147,8 @@ export function buildRelayStation(track: Tracker) {
       const mesh=new THREE.Mesh(merged,material);
       mesh.userData.noShadow=true;
       mesh.userData.standardDepthSafe=true;
-      mesh.name= 'relay-service-'+(material===signal?'standby':material===warning?'active':'housing');
+      mesh.name= 'relay-service-'+(material===signal?'standby':material===warning?'active':isPanel?'fallback-panel':'housing');
+      if(isPanel)fallbackPanels.push(mesh);
       if(material===signal || material===warning)statusNodes.set(material,mesh);
       root.add(mesh);
     }
@@ -144,19 +157,22 @@ export function buildRelayStation(track: Tracker) {
     geo.forEach(g=>g.dispose()); mats.forEach(m=>m.dispose()); tex.forEach(t=>t.dispose());
     throw error;
   } finally {
-    for(const list of pieces.values()) for(const g of list)g.dispose();
+    for(const map of [pieces,panelPieces])for(const list of map.values()) for(const g of list)g.dispose();
   }
   for(const g of geo)track.geometry(g);
   for(const m of mats)track.material(m);
   for(const t of tex)track.texture(t);
+  const assets=panels?new RelayPanelAssets(root,fallbackPanels,panels.changed,panels.load,panels.timeoutMs):undefined;
+  if(assets)void assets.start();
   return {
     root,
+    dispose(){assets?.dispose();},
     update(active: boolean) {
       if(planted===active)return;
       planted=active;
       statusNodes.get(signal)!.visible=!planted;
       statusNodes.get(warning)!.visible=planted;
     },
-    get info(){return {id:RELAY_PILOT_ID, state:planted?'active':'standby', meshes:root.children.length};},
+    get info(){return {id:RELAY_PILOT_ID, state:planted?'active':'standby', meshes:root.children.length,...(assets?{panels:assets.info}:{})};},
   };
 }

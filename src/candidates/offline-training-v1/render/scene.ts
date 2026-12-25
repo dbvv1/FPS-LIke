@@ -11,7 +11,7 @@ import { KIT, environmentEnabled, makeKitWall, kitTexture, floorPixels, kitBudge
 import { groundLevels, groundUV, createGroundSurface } from './ground.js';
 import { YARD, wallStrip } from './yard.js';
 import { BallisticVfx, createSoftSmokeCloudGeometry, createSoftSmokeCloudMaterial, createSonarDomeMaterial, Feedback, writeUtilityVisuals, type ActorReaction, type ShotEffect, type TacticalVisuals } from './feedback.js';
-import { buildRelayStation, relayPilotEnabled, RELAY_PILOT_ID } from './relay-service.js';
+import { buildRelayStation, relayPilotEnabled, relayPanelsEnabled, RELAY_PILOT_ID } from './relay-service.js';
 import { TacticalGlbAssets } from './tactical-glb-assets.js';
 import { buildTacticalOperatorGeometry } from './target.js';
 import { MAP } from '../content/map.js';
@@ -52,7 +52,7 @@ export class View {
   private tacticalAssets: TacticalGlbAssets | undefined;
   private art: ArtStandards | undefined;
   private artSlots: ArtSlot[] = [];
-  get info() { return { ...(this.aiMaterials ? { materials: this.aiMaterials.info } : {}), lighting: { id:this.lighting?LIGHTING_ID:'baseline', environment:this.lighting?(this.dressing?'hemisphere-and-sky':'hemisphere-and-ambient'):'hemisphere', ao:this.lighting?'deterministic-ssao-half-resolution':'none', grade:this.lighting?'cool-shadows-warm-highlights':'none' }, ...(this.pbrPack || this.sky || this.tacticalAssets || this.archKit ? { pbrPipeline: { pack: this.pbrPack?.info ?? null, archKit: this.archKit?.info ?? null, sky: this.sky?.info ?? null, tacticalModels: this.tacticalAssets?.info ?? null, iblMode: this.sky?.info.hdrLoaded ? 'radiance-hdr-pmrem-2048x1024' : 'procedural-sky-pmrem', toneMapping: 'ACESFilmicToneMapping', shadowMapSize: [2048, 2048] } } : {}), ...(this.art ? { art: { ...this.art.info, active: this.artPresented } } : {}), ...(this.environment ? { environment: { id: KIT.id, active: this.environmentPresented, budget: kitBudget(MAP.walls.length), evidence: 'offline-estimate' } } : {}), ...(this.dressing ? { dressing: { id: DRESSING_ID, active: this.environmentPresented && this.pbrPresented } } : {}), ...(this.relayRequested ? { relayPilot: this.relayStation?.info ?? { id: RELAY_PILOT_ID, state: 'fallback' } } : {}), memory: { ...this.renderer.info.memory }, calls: this.renderer.info.render.calls }; }
+  get info() { return { ...(this.aiMaterials ? { materials: this.aiMaterials.info } : {}), lighting: { id:this.lighting?LIGHTING_ID:'baseline', environment:this.lighting?(this.dressing?'hemisphere-and-sky':'hemisphere-and-ambient'):'hemisphere', ao:this.lighting?'deterministic-ssao-half-resolution':'none', grade:this.lighting?'cool-shadows-warm-highlights':'none' }, ...(this.pbrPack || this.sky || this.tacticalAssets || this.archKit ? { pbrPipeline: { pack: this.pbrPack?.info ?? null, archKit: this.archKit?.info ?? null, sky: this.sky?.info ?? null, tacticalModels: this.tacticalAssets?.info ?? null, iblMode: this.sky?.info.hdrLoaded ? 'radiance-hdr-pmrem-2048x1024' : 'procedural-sky-pmrem', toneMapping: 'ACESFilmicToneMapping', shadowMapSize: [2048, 2048] } } : {}), ...(this.art ? { art: { ...this.art.info, active: this.artPresented } } : {}), ...(this.environment ? { environment: { id: KIT.id, active: this.environmentPresented, budget: kitBudget(MAP.walls.length), evidence: 'offline-estimate' } } : {}), ...(this.dressing ? { dressing: { id: DRESSING_ID, active: this.environmentPresented && this.pbrPresented } } : {}), ...(this.relayRequested ? { relayPilot: this.relayStation?.info ?? { id: RELAY_PILOT_ID, state: 'fallback', ...(this.relayAssetRequested?{panels:{id:'relay-panels-v3',state:'fallback',panels:'none',instances:0}}:{}) } } : {}), memory: { ...this.renderer.info.memory }, calls: this.renderer.info.render.calls }; }
   readonly renderer!: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(80, 1, 0.025, 100);
@@ -89,6 +89,7 @@ export class View {
   private bomb = new THREE.Group();
   private relayStation?: ReturnType<typeof buildRelayStation>;
   private relayRequested = relayPilotEnabled(globalThis.location?.search ?? '');
+  private relayAssetRequested = relayPanelsEnabled(globalThis.location?.search ?? '');
   private geometries = new Set<THREE.BufferGeometry>();
   private materials = new Set<THREE.Material>();
   private textures = new Set<THREE.Texture>();
@@ -301,7 +302,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
           geometry: g => this.geometries.add(g),
           material: m => this.materials.add(m),
           texture: t => this.dressingTextures.add(t),
-        });
+        }, this.relayAssetRequested?{changed:()=>{this.rolesDirty=true;}}:undefined);
         this.scene.add(this.relayStation.root);
         ring.visible = false;
       } catch {
@@ -1090,6 +1091,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
     this.bomb.add(sculpted);
   }
   reset() {
+    if(this.relayAssetRequested)this.relayStation?.update(false);
     this.artPresented = false; this.environmentPresented = false; this.pbrPresented = false; this.muzzleLight.intensity = 0; this.feedback.reset(); this.ballistics.reset();
     this.swayYawPrev = NaN; this.swayPitchPrev = NaN; this.swayX = 0; this.swayY = 0; this.swayRoll = 0; this.swayVx = 0; this.swayVy = 0; this.swayVroll = 0; this.trauma = 0; this.traumaShotCount = 0; this.traumaPrevHp = 100;
     for (let i = 0; i < this.impacts.length; i++) this.impacts[i]!.visible = false;
@@ -1098,5 +1100,5 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
     for (let i = 0; i < this.revealMarkers.length; i++) this.revealMarkers[i]!.visible = false;
     if (this.smokeVeil) this.smokeVeil.visible = false;
   }
-  dispose() { this.artPresented=false; this.art?.dispose(); this.aiMaterials?.dispose(); this.pbrPack?.dispose(); this.archKit?.dispose(); this.tacticalAssets?.dispose(); this.sky?.dispose(); this.post?.dispose(); if(this.lighting)this.scene.traverse(o=>{if(o instanceof THREE.DirectionalLight)o.shadow.dispose();}); this.environmentPresented=false;for (const g of this.geometries) g.dispose(); for (const m of this.materials) m.dispose(); for(const t of this.textures)t.dispose(); for(const t of this.dressingTextures)t.dispose(); this.renderer?.dispose(); }
+  dispose() { this.relayStation?.dispose(); this.artPresented=false; this.art?.dispose(); this.aiMaterials?.dispose(); this.pbrPack?.dispose(); this.archKit?.dispose(); this.tacticalAssets?.dispose(); this.sky?.dispose(); this.post?.dispose(); if(this.lighting)this.scene.traverse(o=>{if(o instanceof THREE.DirectionalLight)o.shadow.dispose();}); this.environmentPresented=false;for (const g of this.geometries) g.dispose(); for (const m of this.materials) m.dispose(); for(const t of this.textures)t.dispose(); for(const t of this.dressingTextures)t.dispose(); this.renderer?.dispose(); }
 }

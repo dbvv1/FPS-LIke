@@ -48,3 +48,11 @@
 浏览器选择器的提示不是授权边界：只有返回单一浏览器视频轨，且该轨的 Capture Handle 与本游戏当前页面生成的随机标识和 origin 匹配，才会构造 MediaRecorder；不可信来源及时停止所有新轨，不写入录制。运行中身份失效也丢弃全部片段。旧浏览器忽略这些约束、身份无法确认或单一游戏混音轨不可用时，拒绝录制，不影响游戏。依据：[Chrome Capture Handle](https://developer.chrome.com/docs/web-platform/capture-handle)、[屏幕共享控制](https://developer.chrome.com/docs/web-platform/screen-sharing-controls/)、a1dbv `982b1dd/experiments/game-audio-av` 的原有 WebM 与混音方法。
 
 `ffprobe -v error -show_entries stream=index,codec_type,codec_name -of compact relay-yard-local.webm` 检查编码文件是一视频一音频；真正的内容验收仍须在同一个片段中看实际 HUD、输入响应、动作和连续姿态，按普通播放速度独立听辨提示声及竞争声，另跑无录屏帧耗。**当前提交只做代码与浏览器接口替身的权限、来源、单轨克隆、停止、失败/离场验证；尚无真实浏览器授权录制的文件和人耳验收，也未证明实际编码音轨内容。** qualityCapture/旧自动 A/B recorder 仍原用途；此入口不替代同机位重复和独立质量判断。
+
+## 3 件原创维护面板 V3（独立表现层 B，未过游戏画质门槛）
+
+将 `&relayPanels=relay-panels-v3` 追加到本页既有完整 `relayPilot=relay-service-v1` 入口。可单独与原 `relayAV` / `relayRecord` 开关组合；没有 `relayPilot` 或重复/未知 `relayPanels` 值均不启用。只移除 `relayPanels` 参数就是同 build 的 A（上一轮程序化面板）；无参数首页仍保持既有默认。不要把 `pbrPresented=settled` 当成模型已呈现。
+
+V3 用真实自包含 GLB 替换**静态三件贴面**，不改变墙、模拟、碰撞、地面导向、动态状态灯及音频/HUD；两面绕 Y 轴正反安装，宽 1.93m、高 .59m、外伸 ≤.047m（旧程序化面板包络内），与现有动态灯位置独立。资产通过真实 GLTFLoader 解码、一次性检查 3 个挂点/材质/UV/三角形/包络，成功后才隐藏 A 静态面板。保留 A 直至返回 `ready`，失败、超时（12s）、离场、迟到回调均有回退或资源释放。`fpsClient.state().relayPilot.panels` 仅在明确 V3 入口报告 `loading` / `ready` / `fallback` / `disposed`；`ready` 只证明已解码、校验、两面挂进 scene，**不证明用户看得到或 WebGL 已成功绘制**。等待 `ready` 且 pbr pack/arch/sky/models 均非 fallback 再进行真实画面验收。保留 GLB 自带粗糙度/金属度/铭牌贴图，不让 courtyard shutter 通道覆盖；语义只来自原 live 状态，不将棚拍灯烘焙到模型。
+
+源/运行：[资产说明、再生脚本、许可、GLB、像素和几何证据](../../assets/environment/relay-panels-v3/README.md)。独立 Blender CPU 同机位 3D 产品图对比接受 V3（实物构造改善，非游戏实景），运行中不加载评审图。此提交仅验证固定 GLB 二进制解码（Node 图像接口替身 + 实际 PNG 解码）、View 接线/终局/reset/资源释放及生产构建；没有真实浏览器/GPU/录音/连续画面与帧耗结果，**不得据此换默认**。

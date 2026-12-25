@@ -1,0 +1,55 @@
+{
+  "target": "identity",
+  "base": "relay-panels-v3-base.glb",
+  "revision": "relay-panels-v3.glb",
+  "atlas_pixels": [
+    1024,
+    1024
+  ],
+  "uv_rects_top_left_end_exclusive": {
+    "intake": [
+      20,
+      20,
+      340,
+      132
+    ],
+    "identity": [
+      20,
+      168,
+      1004,
+      602
+    ],
+    "signal": [
+      20,
+      640,
+      500,
+      792
+    ]
+  },
+  "changed_pixels": 6662,
+  "unchanged_outside_target": 621520,
+  "origin": "glTF local wall face at zero, X right/Y up/+Z outward; station runtime anchor center y=.405 m",
+  "mounts_meters": {
+    "RS07_intake": [
+      -0.7,
+      0,
+      0
+    ],
+    "RS07_identification": [
+      0.008,
+      0,
+      0
+    ],
+    "RS07_status": [
+      0.715,
+      0,
+      0
+    ]
+  },
+  "target_envelope_meters": [
+    1.98,
+    0.62,
+    0.052
+  ],
+  "preview": "Blender CPU Cycles studio, illustrative existing standby bars not exported"
+}

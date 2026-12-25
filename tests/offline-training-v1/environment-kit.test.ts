@@ -64,7 +64,7 @@ test('offline budget is bounded and floor is a reproducible two-metre slab famil
   assert.deepEqual(floorPixels(),floorPixels());assert.equal(floorPixels().length,256*256*4);
 });
 
-for (const [label,search] of [['kit','?environment=courtyard-v1'],['kit with dressing','?environment=courtyard-v1&dressing=courtyard-dressing-v1'],['kit with relay pilot','?gameplay=offline-training-v1&environment=courtyard-v1&dressing=courtyard-dressing-v1&relayPilot=relay-service-v1']] as const)
+for (const [label,search] of [['kit','?environment=courtyard-v1'],['kit with dressing','?environment=courtyard-v1&dressing=courtyard-dressing-v1'],['kit with relay pilot','?gameplay=offline-training-v1&environment=courtyard-v1&dressing=courtyard-dressing-v1&relayPilot=relay-service-v1'],['kit with V3 relay panel asset','?gameplay=offline-training-v1&environment=courtyard-v1&dressing=courtyard-dressing-v1&relayPilot=relay-service-v1&relayPanels=relay-panels-v3']] as const)
 test(`actual View construction owns ${label} resources; active requires a completed render and clears on failure/reset/dispose`, async()=>{
   const THREE=await import('three');
   const {readFileSync}=await import('node:fs');
@@ -92,8 +92,17 @@ test(`actual View construction owns ${label} resources; active requires a comple
   }
   const source=stripTypeScriptTypes(readFileSync(new URL('../../src/candidates/offline-training-v1/render/scene.ts',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('export class View','class View'));
   const deps={THREE:{...THREE,WebGLRenderer:Renderer},...ai,...aiSurface,...lighting,...art,...kit,...ground,...yard,...feedback,...target,...physics,...weapon,...coordinates,...dressing,...sky,...relay,MAP,devicePixelRatio:1,globalThis:{location:{search}}};
-  const View=new Function(...Object.keys(deps),`${source};return View;`)(...Object.values(deps));
-  const view=new View({}),events={geometry:0,material:0,texture:0};
+  const wantsPanels=search.includes('relayPanels=');
+  const mounted=wantsPanels?await (await import('./relay-panels-fixture.js')).parsedAsset():undefined;
+  // Inject the actual decoded GLB only at the I/O boundary, using the scene's
+  // real query, construction, render, reset, and resource disposal path.
+  let loads=0;
+  deps.buildRelayStation=(track:Parameters<typeof relay.buildRelayStation>[0],options?:Parameters<typeof relay.buildRelayStation>[1])=>{
+    assert.equal(!!options,wantsPanels);
+    return relay.buildRelayStation(track,options&&{...options,load:async()=>{loads++;return mounted!.obj;}});
+  };
+  const TestView=new Function(...Object.keys(deps),`${source};return View;`)(...Object.values(deps));
+  const view=new TestView({}),events={geometry:0,material:0,texture:0};
   const watched=new Set();
   const dressed=search.includes('dressing=');
   const watch=()=>{for(const [key,set] of [['geometry',view.geometries],['material',view.materials],['texture',view.textures],['texture',view.dressingTextures]] as const)
@@ -104,9 +113,12 @@ test(`actual View construction owns ${label} resources; active requires a comple
   if(relayOn)assert.equal(view.info.relayPilot.state,'standby');
   assert.equal(view.info.environment.active,false);assert.equal(view.textures.size,11);assert.equal(view.dressingTextures.size>0,dressed);assert.equal(!!view.info.dressing,dressed);
   assert.equal(view.scene.children.filter((o:{geometry?:{type:string}})=>o.geometry?.type==='BoxGeometry').length>10,true);
+  if(wantsPanels){await new Promise(r=>setTimeout(r,0));assert.equal(view.info.relayPilot.panels.state,'ready');assert.equal(loads,1);}
+  else assert.equal(loads,0);
   const game=await Game.create(1);
   try {
     view.render(game.state,game.state.actors[0],0,0,0,0);assert.equal(view.info.environment.active,true);if(dressed)assert.equal(view.info.dressing.active,true);
+    if(wantsPanels)assert.equal(view.info.relayPilot.panels.state,'ready');
     if(relayOn){
       const activeSnapshot=structuredClone(game.state);
       activeSnapshot.phase='live';
@@ -125,7 +137,9 @@ test(`actual View construction owns ${label} resources; active requires a comple
     }
     throwRender=true;assert.throws(()=>view.render(game.state,game.state.actors[0],0,0,0,0),/render fixture/);assert.equal(view.info.environment.active,false);
     throwRender=false;view.render(game.state,game.state.actors[0],0,0,0,0);view.reset();assert.equal(view.info.environment.active,false);
+    if(wantsPanels){assert.equal(view.info.relayPilot.state,'standby');assert.equal(view.info.relayPilot.panels.state,'ready');assert.equal(loads,1);}
   }finally{watch();game.dispose();view.dispose();}
+  if(wantsPanels){assert.equal(mounted!.closed(),1);assert.equal(view.info.relayPilot.panels.state,'disposed');}
   assert.equal(disposed,1);assert.equal(events.texture,view.textures.size+view.dressingTextures.size);assert.equal(view.textures.size,11);assert.equal(events.geometry,view.geometries.size);assert.equal(events.material,view.materials.size);
   assert.equal(view.info.environment.active,false);
 });

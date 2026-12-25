@@ -1,0 +1,87 @@
+{
+  "blender": "4.3.2",
+  "same_geometry_and_material_bindings": true,
+  "outside_target_changed_pixels": 0,
+  "changed_pixels": 6662,
+  "outside_target_preserved_pixels": 621520,
+  "uv_islands": {
+    "intake": [
+      20,
+      20,
+      340,
+      132
+    ],
+    "identity": [
+      20,
+      168,
+      1004,
+      602
+    ],
+    "signal": [
+      20,
+      640,
+      500,
+      792
+    ]
+  },
+  "bounds_min_m": [
+    -0.965,
+    -0.295,
+    -0.0
+  ],
+  "bounds_max_m": [
+    0.965,
+    0.295,
+    0.047
+  ],
+  "parts": {
+    "RS07_intake": {
+      "min": [
+        -0.965,
+        -0.295,
+        -0.0
+      ],
+      "max": [
+        -0.435,
+        0.295,
+        0.047
+      ]
+    },
+    "RS07_identification": {
+      "min": [
+        -0.418,
+        -0.295,
+        -0.0
+      ],
+      "max": [
+        0.434,
+        0.295,
+        0.042
+      ]
+    },
+    "RS07_status": {
+      "min": [
+        0.465,
+        -0.295,
+        -0.0
+      ],
+      "max": [
+        0.965,
+        0.295,
+        0.044
+      ]
+    }
+  },
+  "meshes": 17,
+  "materials": 7,
+  "triangles": 8634,
+  "vertices": 17038,
+  "sha256": {
+    "relay-panels-v3.glb": "34e317b81b6dec77ad2d7a28db370c3ab0a39ecbbea8bf8dbbca4db3d14413f8",
+    "relay-panels-v3-base.glb": "031c193e9820b8f8a559aa26ed51aeab7c8b56b0743d7c8b2e51bdad045b0f1a"
+  },
+  "file_bytes": {
+    "relay-panels-v3.glb": 638008,
+    "relay-panels-v3-base.glb": 636776
+  }
+}
