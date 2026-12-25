@@ -109,9 +109,17 @@ test(`actual View construction owns ${label} resources; active requires a comple
     view.render(game.state,game.state.actors[0],0,0,0,0);assert.equal(view.info.environment.active,true);if(dressed)assert.equal(view.info.dressing.active,true);
     if(relayOn){
       const activeSnapshot=structuredClone(game.state);
+      activeSnapshot.phase='live';
       activeSnapshot.bomb.planted=true;
       view.render(activeSnapshot,activeSnapshot.actors[0],0,0,0,0);
       assert.equal(view.info.relayPilot.state,'active');
+      // Round terminal state can retain planted=true; the live station must
+      // return to standby immediately without mutating the simulation state.
+      const overSnapshot=structuredClone(activeSnapshot);
+      overSnapshot.phase='over';
+      view.render(overSnapshot,overSnapshot.actors[0],0,0,0,0);
+      assert.equal(overSnapshot.bomb.planted,true);
+      assert.equal(view.info.relayPilot.state,'standby');
       view.render(game.state,game.state.actors[0],0,0,0,0);
       assert.equal(view.info.relayPilot.state,'standby');
     }

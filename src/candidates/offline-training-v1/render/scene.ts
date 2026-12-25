@@ -1017,7 +1017,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
       marker.rotation.y = state.time * 0.00005;
     }
 
-    this.relayStation?.update(state.bomb.planted);
+    this.relayStation?.update(state.phase === 'live' && state.bomb.planted);
     this.bomb.visible = state.bomb.planted || !state.bomb.carrier;
     this.bomb.position.set(state.bomb.position.x, state.bomb.position.y, -state.bomb.position.z);
     if (this.post) {
