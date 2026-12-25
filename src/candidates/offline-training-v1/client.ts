@@ -260,6 +260,8 @@ try {
     if (locked && sensitivity.dirty) { controls.pause(); hud.message('灵敏度尚未应用，请先保存或取消修改。'); return; }
     const current = cachedState ?? (cachedState = game.state);
     previousState = null; running = locked && current.phase === 'live'; debugDirty = true;
+    if (!running) { sound.pauseRelayFeedback?.(); hud.pauseRelayFeedback?.(); }
+    else { sound.resumeRelayFeedback?.(); hud.resumeRelayFeedback?.(); }
     resumeWall = running ? performance.now() : null;
     hud.menu(!running && resultRevealAt === null, current, player(current));
   }, text => hud.message(text), () => sensitivity.value);

@@ -18,7 +18,10 @@ export type Cue =
   | 'round-end'
   | 'smoke-bloom'
   | 'smoke-fade'
-  | 'recon-pulse';
+  | 'recon-pulse'
+  | 'relay-start'
+  | 'relay-cancel'
+  | 'relay-confirm';
 
 export type FootstepSurface = 'stone-paver' | 'iron-grate' | 'metal-plinth';
 
@@ -41,6 +44,9 @@ const CUE_DURATION: Readonly<Record<Cue, number>> = Object.freeze({
   'smoke-bloom': 0.32,
   'smoke-fade': 0.26,
   'recon-pulse': 0.24,
+  'relay-start': .108,
+  'relay-cancel': .13,
+  'relay-confirm': .19,
 });
 
 // Layered physical foley synthesis: multi-band transient + resonant body + mechanical/courtyard tail.
@@ -120,6 +126,23 @@ export function synthesize(cue: Cue, weapon: WeaponId, rate: number, surface: Fo
     } else if (cue === 'hurt') {
       const drop = 152 * t - 270 * t * t;
       value = Math.sin(2 * Math.PI * drop) * Math.exp(-t / 0.046) * 0.68 + (band - low) * Math.exp(-t / 0.018) * 0.48;
+    } else if (cue === 'relay-start' || cue === 'relay-cancel' || cue === 'relay-confirm') {
+      // Original electronic fixture sounds (short non-musical transients).
+      // Touch: rising contact pulse; abort: soft downward double click;
+      // confirm: bright resonant latch with a single longer tail.
+      if (cue === 'relay-start') {
+        value = .38 * grit * Math.exp(-t/.0035)
+          + .68 * Math.sin(2*Math.PI*(460*t + 990*t*t)) * Math.exp(-t/.029);
+      } else if (cue === 'relay-cancel') {
+        value = .28 * grit * Math.exp(-t/.004)
+          + .61 * Math.sin(2*Math.PI*(710*t - 1740*t*t)) * Math.exp(-t/.022);
+        if(t>.052) { const d=t-.052; value += .24*grit*Math.exp(-d/.005)
+          + .34*Math.sin(2*Math.PI*340*d)*Math.exp(-d/.024); }
+      } else {
+        value = .38*grit*Math.exp(-t/.004) + .42*Math.sin(2*Math.PI*390*t)*Math.exp(-t/.025);
+        if(t>.037) { const d=t-.037; value += (.56*Math.sin(2*Math.PI*1080*d)
+          + .17*Math.sin(2*Math.PI*2230*d))*Math.exp(-d/.044); }
+      }
     } else if (cue === 'plant') {
       // Pelican latch mechanical clamp + transponder arming harmonic
       const latch = (grit * 0.55 + (band - low) * 0.45) * Math.exp(-t / 0.009) * 0.62;

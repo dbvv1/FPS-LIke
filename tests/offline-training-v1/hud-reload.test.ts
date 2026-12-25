@@ -4,11 +4,12 @@ import { Game } from '../../src/candidates/offline-training-v1/sim/game.js';
 import { WEAPONS } from '../../src/candidates/offline-training-v1/content/weapons.js';
 import { type GameState, type WeaponId } from '../../src/candidates/offline-training-v1/sim/types.js';
 import { MouseSensitivity } from '../../src/candidates/offline-training-v1/input/sensitivity.js';
+import { reviewedTrainingSearch } from '../../src/default-route.js';
 import { Hud } from '../../src/candidates/offline-training-v1/ui/hud.js';
 
 // Only DOM storage is substituted. The constructor/update, weapon pose and Game
 // are production code; no browser, input event or authoritative state is injected.
-function mountHud() {
+function mountHud(search?:string) {
   const nodes = new Map<string, ReturnType<typeof makeNode>>();
   function makeNode() {
     const classes = new Set<string>();
@@ -35,6 +36,8 @@ function mountHud() {
   }
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { getElementById: node } });
+  const previousLocation = Object.getOwnPropertyDescriptor(globalThis,'location');
+  if(search !== undefined) Object.defineProperty(globalThis,'location',{configurable:true,value:{search}});
   const sensitivity = new MouseSensitivity(() => ({ getItem: () => null, setItem() {}, removeItem() {} }));
   const hud = new Hud(() => {}, () => {}, () => {}, () => {}, sensitivity);
   return {
@@ -54,6 +57,10 @@ function mountHud() {
     dispose() {
       if (previous) Object.defineProperty(globalThis, 'document', previous);
       else Reflect.deleteProperty(globalThis, 'document');
+      if(search !== undefined) {
+        if(previousLocation) Object.defineProperty(globalThis,'location',previousLocation);
+        else Reflect.deleteProperty(globalThis,'location');
+      }
     },
   };
 }
@@ -171,4 +178,38 @@ test('exhausted weapon reserve guides switching to usable or reloadable backup i
     while (game.state.phase === 'live') game.step();
     assert.deepEqual(hud.update(game.state), cleared, 'settled round clears exhausted ammo prompt');
   } finally { hud.dispose(); game.dispose(); }
+});
+
+test('actual HUD objective keeps old structure and displays relay AV only with explicit query',async()=>{
+  const game=await Game.create(9,[{id:'player',team:'amber',position:{x:0,y:0,z:10}},{id:'enemy',team:'blue',position:{x:10,y:0,z:14}}],{plantTicks:8,bombTicks:10});
+  const visual=reviewedTrainingSearch+'&relayPilot=relay-service-v1';
+  const baseline=mountHud(visual);
+  try{
+    baseline.update(game.state);
+    assert.doesNotMatch(baseline.node('hud').innerHTML,/id="relay-state"/);
+    assert.match(baseline.node('goal').textContent,/按住 E 安放/);
+  }finally{baseline.dispose();}
+  const candidate=mountHud(visual+'&relayAV=relay-feedback-v1');
+  try{
+    candidate.update(game.state);
+    assert.match(candidate.node('hud').innerHTML,/id="relay-state" role="status"/);
+    assert.match(candidate.node('relay-state').textContent,/07 检修站 ═ 待机/);
+    game.step([{actorId:'player',type:'interact',held:true}]); candidate.update(game.state);
+    assert.match(candidate.node('relay-state').textContent,/安放进行中/);
+    assert.equal(candidate.node('interaction').hidden,false);
+    game.step([{actorId:'player',type:'interact',held:false}]);candidate.update(game.state);
+    assert.match(candidate.node('relay-state').textContent,/已中断/);
+    assert.equal(candidate.node('interaction').hidden,true);
+    game.step([{actorId:'player',type:'interact',held:true}]);candidate.update(game.state);
+    for(let i=0;i<7;i++)game.step();
+    candidate.update(game.state);
+    assert.match(candidate.node('relay-state').textContent,/▲ 激活/);
+    assert.match(candidate.node('goal').textContent,/守住信标/);
+    while(game.state.phase==='live')game.step();
+    candidate.update(game.state);
+    assert.match(candidate.node('relay-state').textContent,/回合结束／待机/);
+    game.nextRound();candidate.hud.reset();candidate.update(game.state);
+    assert.match(candidate.node('relay-state').textContent,/═ 待机/);
+    assert.doesNotMatch(candidate.node('relay-state').textContent,/中断|进行中/);
+  }finally{candidate.dispose();game.dispose();}
 });

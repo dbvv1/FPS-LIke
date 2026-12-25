@@ -167,3 +167,6 @@
 .tac-progress-fill{display:block;width:var(--tac-fill,0%);height:100%;background:linear-gradient(90deg,#d89444,#f8c76f);box-shadow:0 0 10px rgba(248,199,111,.45);transition:width .05s linear}
 .tac-reload-bar{height:5px;margin-top:7px}
 .tac-reload-bar .tac-progress-fill{background:linear-gradient(90deg,#52b7ab,#82ede0);box-shadow:0 0 8px rgba(111,211,198,.42)}
+/* Explicit relay AV route only: small, neutral identification under the existing objective. */
+#relay-state{display:block;margin:7px auto 0;padding:4px 8px;max-width:100%;border-top:1px solid #ced5c24d;color:#e2e6d6;font-size:11px;line-height:1.35;letter-spacing:.4px;text-shadow:0 1px 3px #000}
+@media(max-width:620px){#relay-state{font-size:10px;padding-inline:4px}}

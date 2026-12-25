@@ -3,6 +3,7 @@ import { getReloadSnapshot, RELOAD_STAGES, RELOAD_STAGE_META } from '../sim/relo
 import { SECOND, type Actor, type GameState, type Vec3, type WeaponId } from '../sim/types.js';
 import { localShotResult } from './weapon.js';
 import { synthesize, type Cue, type FootstepSurface } from './synth.js';
+import { RelayFeedbackTracker, relayFeedbackEnabled } from './relay-feedback.js';
 import { resultAudioPolicyFromSearch, resultCueUrls, settledResultCue, type ResultAudioPolicy, type ResultCue } from './result-audio.js';
 
 /**
@@ -179,6 +180,7 @@ export function computeWallOcclusion(
 
 export function classifySoundTier(cue: Cue, self: boolean, enemy: boolean, distance: number): MixTier {
   if (
+    cue === 'relay-confirm' ||
     cue === 'plant' ||
     cue === 'defuse' ||
     cue === 'beacon-tick' ||
@@ -192,7 +194,7 @@ export function classifySoundTier(cue: Cue, self: boolean, enemy: boolean, dista
   }
   if (
     self &&
-    (cue === 'shot' ||
+    (cue === 'relay-start' || cue === 'relay-cancel' || cue === 'shot' ||
       cue === 'reload-out' ||
       cue === 'reload-in' ||
       cue === 'reload-bolt' ||
@@ -242,6 +244,10 @@ function defaultBaseVolume(cue: Cue, self: boolean, tier: MixTier): number {
 
 export class Soundscape {
   private context: AudioContext | null = null;
+  private relayFeedback?: RelayFeedbackTracker;
+  private relayPaused = false;
+  private relayMaster: GainNode | null = null;
+  private relayCapture: MediaStreamAudioDestinationNode | null = null;
   private lastSound = -1;
   private shotCount = 0;
   private round = 0;
@@ -272,7 +278,53 @@ export class Soundscape {
   private preemptedByTier: Record<MixTier, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
   readonly history: { cue: Cue; weapon: WeaponId; time: number }[] = [];
 
-  constructor(private readonly resultPolicy: ResultAudioPolicy = resultAudioPolicyFromSearch(globalThis.location?.search ?? '')) {}
+  constructor(private readonly resultPolicy: ResultAudioPolicy = resultAudioPolicyFromSearch(globalThis.location?.search ?? ''),
+    relayAV = relayFeedbackEnabled(globalThis.location?.search ?? '')) {
+    if (relayAV) this.relayFeedback = new RelayFeedbackTracker();
+  }
+
+  /** Optional future game-only recorder source, downstream of the same mute
+   * gain as the speaker. Merely exposing a track is not an A/V recording test. */
+  get relayMixedAudioStream() { return this.relayCapture?.stream ?? null; }
+  private relayOutput(context: AudioContext): AudioNode { return this.relayMaster ?? context.destination; }
+  private ensureRelayMaster(context: AudioContext) {
+    if (!this.relayFeedback || this.relayMaster) return;
+    const master = context.createGain();
+    master.gain.value = this.enabled ? 1 : 0;
+    master.connect(context.destination);
+    this.relayMaster = master;
+    if (typeof context.createMediaStreamDestination === 'function') {
+      try {
+        this.relayCapture = context.createMediaStreamDestination();
+        master.connect(this.relayCapture);
+      } catch {
+        for (const track of this.relayCapture?.stream.getTracks() ?? []) track.stop();
+        this.relayCapture = null;
+      }
+    }
+  }
+  private stopRelayVoices() {
+    let stopped = false;
+    for (const voice of [...this.voices.values()]) {
+      if (voice.cue !== 'relay-start' && voice.cue !== 'relay-cancel' && voice.cue !== 'relay-confirm') continue;
+      this.voices.delete(voice.id);
+      voice.source.onended = null;
+      try { voice.source.stop(); } catch { /* already stopped */ }
+      this.disconnectVoice(voice); stopped = true;
+    }
+    if (stopped) this.applyDynamicDucking();
+  }
+  pauseRelayFeedback() {
+    if (!this.relayFeedback) return;
+    this.relayPaused = true;
+    this.relayFeedback.reset();
+    this.stopRelayVoices();
+  }
+  resumeRelayFeedback() {
+    if (!this.relayFeedback) return;
+    this.relayPaused = false;
+    this.relayFeedback.reset();
+  }
 
   get resultAudioState() {
     return { policy: this.resultPolicy, ready: this.resultBuffers.size === 2, loadFailed: this.resultLoadFailed, decision: this.resultDecision };
@@ -281,6 +333,7 @@ export class Soundscape {
   get enabled() { return this.active; }
   set enabled(value: boolean) {
     this.active = value;
+    if (this.relayMaster) this.relayMaster.gain.value = value ? 1 : 0;
     if (!value) this.stopAllVoices();
   }
 
@@ -321,6 +374,7 @@ export class Soundscape {
     const context = this.context;
     if (context.state === 'suspended') await context.resume();
     if (this.disposed || this.context !== context) return;
+    this.ensureRelayMaster(context);
     if (this.resultPolicy === 'result-cues-v1') await this.loadResultCues(context);
   }
 
@@ -371,6 +425,12 @@ export class Soundscape {
       this.reset();
       this.round = state.round;
     }
+
+    // Consume even muted/unready, just like the existing result and sound
+    // cursors. Stopping the prior short local cue prevents stale overlap.
+    const relayEvent = this.relayFeedback?.advance(state, player).cue;
+    const relayCue = this.relayPaused ? null : relayEvent;
+    if (this.relayFeedback && (relayCue || state.phase !== 'live' || player.hp <= 0)) this.stopRelayVoices();
 
     const result = this.resultPolicy === 'result-cues-v1' ? settledResultCue(state, player) : null;
     const freshResult = result && result.key !== this.resultSeen ? result : null;
@@ -490,7 +550,9 @@ export class Soundscape {
           if (s.actorId === event.actorId && s.time === event.time) { weapon = s.weapon; break; }
         }
       }
-      const cue: Cue = event.kind === 'reload' ? 'reload-out' : event.kind;
+      const relayConfirm = this.relayFeedback && !this.relayPaused && self && player.hp > 0 && event.kind === 'plant' && state.phase === 'live';
+      if (relayConfirm) this.stopRelayVoices();
+      const cue: Cue = relayConfirm ? 'relay-confirm' : event.kind === 'reload' ? 'reload-out' : event.kind;
       const candidate = this.buildCandidate(
         {
           cue,
@@ -500,6 +562,7 @@ export class Soundscape {
           self,
           enemy: !self && !friendly,
           localReload: self && event.kind === 'reload',
+          ...(relayConfirm ? { tier: 1 as const, baseVolume: .22 } : {}),
         },
         player,
         yaw,
@@ -540,7 +603,11 @@ export class Soundscape {
       if (c) candidates.push(c);
     }
 
-    if (defuseStarted) {
+    if (relayCue) {
+      const c = this.buildCandidate({ cue: relayCue, weapon: player.weapon, self: true, tier: 2, baseVolume: relayCue === 'relay-start' ? .17 : .15 }, player, yaw, MAP.walls);
+      if (c) candidates.push(c);
+    }
+    if (defuseStarted && !(this.relayFeedback && state.interaction?.actorId === player.id)) {
       const selfDefuse = state.interaction?.actorId === player.id;
       const c = this.buildCandidate(
         { cue: 'defuse', weapon: player.weapon, position: state.bomb.position, radius: 50, self: selfDefuse, tier: 1 },
@@ -613,7 +680,7 @@ export class Soundscape {
     try {
       source = context.createBufferSource(); gain = context.createGain();
       source.buffer = buffer; gain.gain.value = 0.18;
-      source.connect(gain).connect(context.destination);
+      source.connect(gain).connect(this.relayOutput(context));
       const entry = { source, gain };
       this.resultVoices.add(entry);
       source.onended = () => {
@@ -871,9 +938,9 @@ export class Soundscape {
       filterNode.type = 'lowpass';
       filterNode.frequency.value = candidate.cutoffHz;
       filterNode.Q.value = 0.707;
-      source.connect(filterNode).connect(gainNode).connect(pannerNode).connect(c.destination);
+      source.connect(filterNode).connect(gainNode).connect(pannerNode).connect(this.relayOutput(c));
     } else {
-      source.connect(gainNode).connect(pannerNode).connect(c.destination);
+      source.connect(gainNode).connect(pannerNode).connect(this.relayOutput(c));
     }
 
     const id = this.nextVoiceId++;
@@ -926,6 +993,7 @@ export class Soundscape {
 
   reset() {
     this.stopAllVoices();
+    this.relayFeedback?.reset();
     this.queuedRequests.length = 0;
     this.history.length = 0;
     this.lastSound = -1;
@@ -953,6 +1021,10 @@ export class Soundscape {
     this.reset();
     this.buffers.clear();
     this.resultBuffers.clear();
+    this.relayMaster?.disconnect();
+    this.relayMaster = null;
+    for (const track of this.relayCapture?.stream.getTracks() ?? []) track.stop();
+    this.relayCapture = null;
     void this.context?.close().catch(() => {});
     this.context = null;
   }
