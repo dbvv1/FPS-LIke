@@ -170,3 +170,8 @@
 /* Explicit relay AV route only: small, neutral identification under the existing objective. */
 #relay-state{display:block;margin:7px auto 0;padding:4px 8px;max-width:100%;border-top:1px solid #ced5c24d;color:#e2e6d6;font-size:11px;line-height:1.35;letter-spacing:.4px;text-shadow:0 1px 3px #000}
 @media(max-width:620px){#relay-state{font-size:10px;padding-inline:4px}}
+/* Only present on explicit recording candidate. Preserve ordinary menu/HUD. */
+#relay-recording-controls{border-top:1px solid #9eb8b542;margin-top:16px;padding-top:9px}
+#relay-recording-controls p{font-size:11px;line-height:1.4;color:#c1d2d0;margin:7px 0}
+#relay-recording-controls button,#relay-record-download{display:inline-block;padding:6px 8px;margin:3px 6px 3px 0;font-size:11px;border:1px solid #9bbcb34d;background:#142e39;color:#e7efdf;text-decoration:none}
+#relay-record-indicator{position:fixed;top:35px;right:80px;color:#ffe1ac;background:#152a31df;border:1px solid #e6bf7b6a;padding:4px 7px;font:600 10px/1.4 system-ui;pointer-events:none}

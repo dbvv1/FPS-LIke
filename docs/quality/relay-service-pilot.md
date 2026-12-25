@@ -29,4 +29,22 @@
 
 验证边界：PCM 峰值、RMS、尾部及真实 Game 事件接入可由 Node 测试；模拟的音频节点连线不证明真实 Web Audio 硬件听感。正常入口交互→取消→再交互→安放确认→暂停/静音/终局和重开需实际录下同构建画面与单一混音轨，并独立听辨；不能仅看一次成功回执、音轨数量或代理自评。
 
-恢复锁定时以当前权威快照为 seed，再观察第一新 tick；延续中的本人／远端交互不重播开始提示。拆除开始与安放确认的候选音保留旧 cue 的 tier1 和实际增益，只有新音获得声音槽且成功启动才取代旧音；否则尝试原 cue。注意客户端一帧多 tick 时 HUD/声音仅消费最终快照，不能宣称每段极短交互都被观察。混音流目前仅内部 getter、没有生产录制入口或真实采集消费者；下一轮实录前仍需把实际游戏画面与单一混音轨接入。
+恢复锁定时以当前权威快照为 seed，再观察第一新 tick；延续中的本人／远端交互不重播开始提示。拆除开始与安放确认的候选音保留旧 cue 的 tier1 和实际增益，只有新音获得声音槽且成功启动才取代旧音；否则尝试原 cue。注意客户端一帧多 tick 时 HUD/声音仅消费最终快照，不能宣称每段极短交互都被观察。该版混音流仅提供内部 getter；下面的后续第三开关将其接到明确授权的普通游戏录制入口，仍待真实录制。
+
+## 实际游戏入口的本地声画录制（第三个可选开关）
+
+前面完整的 AV 查询串再追加 `&relayRecord=current-tab-v1`，即：
+
+```text
+?gameplay=offline-training-v1&match=complete-v1&squads=offline-v1&environment=courtyard-v1&art=standards-v1&lighting=courtyard-light-v1&materials=ai-courtyard-full-v1&dressing=courtyard-dressing-v1&relayPilot=relay-service-v1&relayAV=relay-feedback-v1&relayRecord=current-tab-v1
+```
+
+在支持 Capture Handle、WebM 的桌面浏览器，用独立顶层安全游戏页打开（不是嵌入 iframe）。实际部署/暂停菜单出现「本地声画验收」；未点击不会请求捕获。先用普通入口确认场景加载完成、WebGL2 与新 pack/arch/sky/models 就绪且非回退，打开游戏音效；再按以下实际操作，而不是调用 qualityCapture 或脚本改变模拟状态。
+
+1. 点击「开始录制（浏览器授权）」，明确选择**当前游戏标签页**。不要选择其他标签、窗口或屏幕；不要求系统分享音频。返回游戏后显示本地录制标记。
+2. 按普通玩家入口推进目标区、触发/松开、重新操作、确认和终局（可分短片），可比较游戏菜单静音/恢复。最长 120 秒，64MB 内存上限；不改变真实按键和帧逻辑。
+3. Esc 进入原暂停菜单，点击「停止并保存」，再点击「下载 WebM」。此方式录整游戏标签（含 DOM HUD 与实际第一人称画面），只使用游戏原 mute gain 输出的一条克隆音轨，不录系统声或麦克风。未完成停止、离场、源身份改变或浏览器外部停止分享均丢弃片段；合法结束仅保留内存 Blob URL，下一次录制或页面离场撤销，不自动下载或上传任何内容。需要保留前段必须先停止并下载。游戏音频原轨仍由游戏 Soundscape 管理。
+
+浏览器选择器的提示不是授权边界：只有返回单一浏览器视频轨，且该轨的 Capture Handle 与本游戏当前页面生成的随机标识和 origin 匹配，才会构造 MediaRecorder；不可信来源及时停止所有新轨，不写入录制。运行中身份失效也丢弃全部片段。旧浏览器忽略这些约束、身份无法确认或单一游戏混音轨不可用时，拒绝录制，不影响游戏。依据：[Chrome Capture Handle](https://developer.chrome.com/docs/web-platform/capture-handle)、[屏幕共享控制](https://developer.chrome.com/docs/web-platform/screen-sharing-controls/)、a1dbv `982b1dd/experiments/game-audio-av` 的原有 WebM 与混音方法。
+
+`ffprobe -v error -show_entries stream=index,codec_type,codec_name -of compact relay-yard-local.webm` 检查编码文件是一视频一音频；真正的内容验收仍须在同一个片段中看实际 HUD、输入响应、动作和连续姿态，按普通播放速度独立听辨提示声及竞争声，另跑无录屏帧耗。**当前提交只做代码与浏览器接口替身的权限、来源、单轨克隆、停止、失败/离场验证；尚无真实浏览器授权录制的文件和人耳验收，也未证明实际编码音轨内容。** qualityCapture/旧自动 A/B recorder 仍原用途；此入口不替代同机位重复和独立质量判断。

@@ -60,6 +60,7 @@ function terminate() {
   startupCancelled = true; ready = false; running = false;
   resumeWall = null; resultRevealAt = null;
   cancelAnimationFrame(frameId); clientEvents.abort();
+  try { hud.disposeLocalRecording?.(); } catch (error) { console.error(error); }
   // Input stops before scene/game resources. One faulty disposer must not retain
   // the remaining owners; preserve its error separately from the original fault.
   for (const resource of [controls, view, game, nav, sound]) {
@@ -224,6 +225,7 @@ function frame(now: number) {
 // A departed page must not later create a world or resume the disposed client.
 window.addEventListener('pagehide', event => {
   if (!event.persisted) { terminate(); return; }
+  hud.leaveLocalRecording?.();
   running = false; debugDirty = true; cancelAnimationFrame(frameId); controls?.pause();
 }, { signal: clientEvents.signal });
 window.addEventListener('pageshow', event => {
@@ -277,6 +279,7 @@ try {
   window.addEventListener('keyup', event => { if (event.code === 'Tab') setScoreboard(false); }, { signal: clientEvents.signal });
   window.addEventListener('blur', () => setScoreboard(false), { signal: clientEvents.signal });
   ready = true; invalidateTickCache(); const initial = cachedState = game.state; hud.setBusy(false); hud.menu(true, initial, player(initial));
+  hud.mountLocalRecording?.(sound);
   if (view.backend === 'canvas2d-cpu') hud.message('此浏览器未启用 WebGL2，已使用 CPU 场景。操作和对局规则相同，3D 画面仍需另验。');
   // Read-only observability for smoke tests; no command injection or simulation mutation.
   Object.defineProperty(window, 'fpsClient', { value: Object.freeze({

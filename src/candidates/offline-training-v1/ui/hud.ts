@@ -10,6 +10,7 @@ import { TacticalRadar } from './tactical-radar.js';
 import { CombatFeedHud } from './combat-feed.js';
 import { crosshairSpreadPx, teamRosterStatus } from './combat-hud.js';
 import { ScoreboardTracker, roundBannerCopy } from './scoreboard.js';
+import { mountRelayRecording, relayRecordingEnabled, type RelayRecordAudio } from '../capture/local-relay-recording.js';
 import { RelayFeedbackTracker, relayFeedbackEnabled } from '../render/relay-feedback.js';
 import { buildSpatialHudMarkers } from './spatial-markers.js';
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -21,6 +22,14 @@ function setTacticalProgress(id: string, progress: number) {
   el.setAttribute?.('aria-valuenow', clamped.toFixed(3));
 }
 export class Hud {
+  private localRecording?: ReturnType<typeof mountRelayRecording>;
+  mountLocalRecording(audio: RelayRecordAudio) {
+    if (!relayRecordingEnabled(globalThis.location?.search ?? '') || this.localRecording) return;
+    try { this.localRecording=mountRelayRecording(audio,element('menu'),element('hud')); }
+    catch { this.message('本地录制入口不可用；普通游戏可继续。'); }
+  }
+  leaveLocalRecording() { this.localRecording?.leave(); }
+  disposeLocalRecording() { this.localRecording?.dispose();this.localRecording=undefined; }
   private relayFeedback = relayFeedbackEnabled(globalThis.location?.search ?? '') ? new RelayFeedbackTracker() : null;
   pauseRelayFeedback() { this.relayFeedback?.reset(); }
   resumeRelayFeedback(state: GameState, player: Actor) { this.relayFeedback?.seed(state, player); }
