@@ -11,6 +11,7 @@ import { KIT, environmentEnabled, makeKitWall, kitTexture, floorPixels, kitBudge
 import { groundLevels, groundUV, createGroundSurface } from './ground.js';
 import { YARD, wallStrip } from './yard.js';
 import { BallisticVfx, createSoftSmokeCloudGeometry, createSoftSmokeCloudMaterial, createSonarDomeMaterial, Feedback, writeUtilityVisuals, type ActorReaction, type ShotEffect, type TacticalVisuals } from './feedback.js';
+import { buildRelayStation, relayPilotEnabled, RELAY_PILOT_ID } from './relay-service.js';
 import { TacticalGlbAssets } from './tactical-glb-assets.js';
 import { buildTacticalOperatorGeometry } from './target.js';
 import { MAP } from '../content/map.js';
@@ -51,7 +52,7 @@ export class View {
   private tacticalAssets: TacticalGlbAssets | undefined;
   private art: ArtStandards | undefined;
   private artSlots: ArtSlot[] = [];
-  get info() { return { ...(this.aiMaterials ? { materials: this.aiMaterials.info } : {}), lighting: { id:this.lighting?LIGHTING_ID:'baseline', environment:this.lighting?(this.dressing?'hemisphere-and-sky':'hemisphere-and-ambient'):'hemisphere', ao:this.lighting?'deterministic-ssao-half-resolution':'none', grade:this.lighting?'cool-shadows-warm-highlights':'none' }, ...(this.pbrPack || this.sky || this.tacticalAssets || this.archKit ? { pbrPipeline: { pack: this.pbrPack?.info ?? null, archKit: this.archKit?.info ?? null, sky: this.sky?.info ?? null, tacticalModels: this.tacticalAssets?.info ?? null, iblMode: this.sky?.info.hdrLoaded ? 'radiance-hdr-pmrem-2048x1024' : 'procedural-sky-pmrem', toneMapping: 'ACESFilmicToneMapping', shadowMapSize: [2048, 2048] } } : {}), ...(this.art ? { art: { ...this.art.info, active: this.artPresented } } : {}), ...(this.environment ? { environment: { id: KIT.id, active: this.environmentPresented, budget: kitBudget(MAP.walls.length), evidence: 'offline-estimate' } } : {}), ...(this.dressing ? { dressing: { id: DRESSING_ID, active: this.environmentPresented && this.pbrPresented } } : {}), memory: { ...this.renderer.info.memory }, calls: this.renderer.info.render.calls }; }
+  get info() { return { ...(this.aiMaterials ? { materials: this.aiMaterials.info } : {}), lighting: { id:this.lighting?LIGHTING_ID:'baseline', environment:this.lighting?(this.dressing?'hemisphere-and-sky':'hemisphere-and-ambient'):'hemisphere', ao:this.lighting?'deterministic-ssao-half-resolution':'none', grade:this.lighting?'cool-shadows-warm-highlights':'none' }, ...(this.pbrPack || this.sky || this.tacticalAssets || this.archKit ? { pbrPipeline: { pack: this.pbrPack?.info ?? null, archKit: this.archKit?.info ?? null, sky: this.sky?.info ?? null, tacticalModels: this.tacticalAssets?.info ?? null, iblMode: this.sky?.info.hdrLoaded ? 'radiance-hdr-pmrem-2048x1024' : 'procedural-sky-pmrem', toneMapping: 'ACESFilmicToneMapping', shadowMapSize: [2048, 2048] } } : {}), ...(this.art ? { art: { ...this.art.info, active: this.artPresented } } : {}), ...(this.environment ? { environment: { id: KIT.id, active: this.environmentPresented, budget: kitBudget(MAP.walls.length), evidence: 'offline-estimate' } } : {}), ...(this.dressing ? { dressing: { id: DRESSING_ID, active: this.environmentPresented && this.pbrPresented } } : {}), ...(this.relayRequested ? { relayPilot: this.relayStation?.info ?? { id: RELAY_PILOT_ID, state: 'fallback' } } : {}), memory: { ...this.renderer.info.memory }, calls: this.renderer.info.render.calls }; }
   readonly renderer!: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(80, 1, 0.025, 100);
@@ -86,6 +87,8 @@ export class View {
   );
   private muzzleLight = new THREE.SpotLight(0xffd088, 0, 10.0, Math.PI * 0.44, 0.72, 1.85);
   private bomb = new THREE.Group();
+  private relayStation?: ReturnType<typeof buildRelayStation>;
+  private relayRequested = relayPilotEnabled(globalThis.location?.search ?? '');
   private geometries = new Set<THREE.BufferGeometry>();
   private materials = new Set<THREE.Material>();
   private textures = new Set<THREE.Texture>();
@@ -290,6 +293,21 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
     ring.userData.noShadow = true;
     this.geometries.add(ring.geometry); this.materials.add(ring.material);
     ring.rotation.x = -Math.PI / 2; ring.position.set(...toThree({ ...MAP.site, y: 0.025 })); this.scene.add(ring);
+
+    // Candidate optional: if the presentation build fails, retain the original ring.
+    if (this.relayRequested) {
+      try {
+        this.relayStation = buildRelayStation({
+          geometry: g => this.geometries.add(g),
+          material: m => this.materials.add(m),
+          texture: t => this.dressingTextures.add(t),
+        });
+        this.scene.add(this.relayStation.root);
+        ring.visible = false;
+      } catch {
+        this.relayStation = undefined;
+      }
+    }
 
     const sculptedLampBases: Array<readonly [number, number, number]> = [];
     const useArtLamps = artEnabled(globalThis.location?.search ?? '');
@@ -999,6 +1017,7 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
       marker.rotation.y = state.time * 0.00005;
     }
 
+    this.relayStation?.update(state.bomb.planted);
     this.bomb.visible = state.bomb.planted || !state.bomb.carrier;
     this.bomb.position.set(state.bomb.position.x, state.bomb.position.y, -state.bomb.position.z);
     if (this.post) {
