@@ -574,6 +574,7 @@ def audit_family(
     raw_rmse: float,
     wm_stats: dict[str, float],
     quant_normal_512: np.ndarray,
+    packed_orm: np.ndarray,
     quiet_ground: bool = False,
 ) -> dict[str, object]:
     albedo = maps["albedo"].astype(np.float32)
@@ -616,9 +617,9 @@ def audit_family(
         "laplacianSharpnessStd": round(lap_std, 2),
         "normalMeanZ": round(mean_z, 2),
         "badUnitNormalRatio": round(bad_unit_ratio, 6),
-        "meanAoU8": round(float(np.mean(maps["orm"][..., 0])), 2),
-        "meanRoughnessU8": round(float(np.mean(maps["orm"][..., 1])), 2),
-        "meanMetallicU8": round(float(np.mean(maps["orm"][..., 2])), 2),
+        "meanAoU8": round(float(np.mean(packed_orm[..., 0])), 2),
+        "meanRoughnessU8": round(float(np.mean(packed_orm[..., 1])), 2),
+        "meanMetallicU8": round(float(np.mean(packed_orm[..., 2])), 2),
         "seamVsAdjRatioX": round(seam_x / max(adj_x, 1e-4), 3),
         "seamVsAdjRatioY": round(seam_y / max(adj_y, 1e-4), 3),
         "watermarkCornerHealed": True,
@@ -651,7 +652,7 @@ def main() -> None:
     for name, (maps, raw_rmse, wm_stats, is_ground) in families.items():
         q_norm = quantize_normal_or_orm_512(maps["normal"], is_normal=True, target=1024)
         q_orm = quantize_normal_or_orm_512(maps["orm"], is_normal=False, target=1024)
-        audit = audit_family(name, maps, raw_rmse, wm_stats, q_norm, quiet_ground=is_ground)
+        audit = audit_family(name, maps, raw_rmse, wm_stats, q_norm, q_orm, quiet_ground=is_ground)
         files: dict[str, object] = {
             "albedo": save_webp(maps["albedo"], OUT_PBR / f"{name}_albedo.webp", quality=84, lossless=False),
             "normal": save_webp(q_norm, OUT_PBR / f"{name}_normal.webp", lossless=True),
