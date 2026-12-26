@@ -1,8 +1,10 @@
 # Courtyard material sample
 
-Two original textures generated with the native image generation tool for the existing FPS courtyard: warm gray concrete ground and pale mineral plaster wall. Full prompts, original hashes and WebP conversion settings are in `generation.json`. No third-party image was supplied. These are generated source materials, not game screenshots or approved visual targets.
+The two runtime albedos are now written by the [courtyard PBR builder](../../../tools/pbr-pipeline/build_pbr_family.py). The [current build manifest](../pbr-courtyard-v2/manifest.json) records them under `legacyAiCourtyardSync`: `ground.webp` (357,322 bytes) and `wall.webp` (492,532 bytes), both 2048 × 2048. Together that is 849,854 encoded bytes, not measured network traffic. Two uncompressed RGBA8 full mip chains would occupy about 42.7 MiB; actual GPU allocation is unmeasured. Both the limited and full courtyard options use this pair.
 
-Both originals are 1254 × 1254 RGB. Runtime WebP files retain that size, with quality 90 / method 6 compression and no pixel-content edits. Load albedo as sRGB, repeat at 4 world metres, use linear magnification and trilinear mip minification. Two RGBA8 full mip chains would require about 16 MiB; the actual GPU format and allocation remain unobserved. Runtime transfer totals 263,916 bytes.
+## Historical limited sample
+
+`generation.json` and the two source PNGs document the original 1254 × 1254 sample, not the current WebPs. The original limited pair totaled 263,916 encoded bytes. The following checks concern those historical revisions, not the current PBR-produced albedos.
 
 Initial 2 × 2 and 320 px inspections found no conspicuous hard seam, but both textures have periodic broad patches. Opposite-edge differences exceed internal adjacent-pixel differences: they are not mathematically periodic. The initial risk was repeating wall blotches distracting from characters; subsequent real-camera review below addresses this limited sample, without declaring the whole environment complete.
 

@@ -1,8 +1,27 @@
 import { FULL_MATERIALS_ID, bindSurface, atlasBaseColor, type KitSurface } from './ai-surface.js';
 import * as THREE from 'three';
+import { legacyAiCourtyardSync } from '../../../../assets/environment/pbr-courtyard-v2/manifest.json' with { type: 'json' };
 const groundURL = new URL('../../../../assets/environment/ai-courtyard-v1/ground.webp', import.meta.url).href;
 const wallURL = new URL('../../../../assets/environment/ai-courtyard-v1/wall.webp', import.meta.url).href;
 import { KIT } from './environment-kit.js';
+
+// Both modes use the same two shipped files. This is an encoded file budget,
+// not a network timing measurement; GPU allocation depends on the backend.
+const {ground,wall}=legacyAiCourtyardSync;
+function rgba8MipBytes(size: number[]) {
+  let w=size[0]!, h=size[1]!, bytes=0;
+  for (;;) {
+    bytes+=w*h*4;
+    if(w===1 && h===1)return bytes;
+    w=Math.max(1,Math.floor(w/2)); h=Math.max(1,Math.floor(h/2));
+  }
+}
+const albedoBudget={
+  dimensions: ground.size,
+  encodedAssetBytes: ground.bytes+wall.bytes,
+  estimatedRGBA8MipBytes: rgba8MipBytes(ground.size)+rgba8MipBytes(wall.size),
+  actualGPUFormat: 'not-observed',
+};
 
 export const AI_MATERIALS_ID = 'ai-courtyard-v1';
 export function aiMaterialsEnabled(search: string) {
@@ -14,7 +33,7 @@ export class AiMaterials {
   private state: 'loading' | 'ready' | 'fallback' = 'loading';
   private disposed = false;
   private textures: THREE.Texture[] = [];
-  get info() { return { id: AI_MATERIALS_ID, state: this.state, scope: 'floor-and-left-divider', tileMetres: 4, dimensions: [1254,1254], colorSpace: 'srgb', mipmaps: true, anisotropy: 1, transferBytes: 263916, estimatedRGBA8MipBytes: 16768144, actualGPUFormat: 'not-observed', extraPasses: 0 }; }
+  get info() { return { id: AI_MATERIALS_ID, state: this.state, scope: 'floor-and-left-divider', tileMetres: 4, colorSpace: 'srgb', mipmaps: true, anisotropy: 1, ...albedoBudget, extraPasses: 0 }; }
   async start(floor: THREE.MeshStandardMaterial, wall: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>) {
     const loader = new THREE.TextureLoader();
     // Retain every successful load even if its sibling fails or disposal wins the race.
@@ -74,7 +93,7 @@ export class FullAiMaterials {
   private wallBindings: ReturnType<typeof bindSurface>[] = [];
   private wallIds: string[] = [];
   private roots = new Map<THREE.Object3D, { id: string; bindings: ReturnType<typeof bindSurface>[] }>();
-  get info() { return { id: FULL_MATERIALS_ID, state: this.state, scope: 'floor-and-all-courtyard-walls', wallIds: [...this.wallIds], atlasSideVertices: this.wallBindings.reduce((n,b)=>n+b.eligibleVertices,0), registeredRoots: this.roots.size, authoredCoverage: [...this.roots.values()].filter(r=>r.bindings.length).map(r=>({id:r.id, plasterVertices:r.bindings.reduce((n,b)=>n+b.eligibleVertices,0)})), authoredIds: [...this.roots.values()].filter(r => r.bindings.length).map(r => r.id), tileMetres: 4, dimensions: [1024,1024], colorSpace: 'srgb', mipmaps: true, anisotropy: 1, transferBytes: 158420, estimatedRGBA8MipBytes: 11184810, actualGPUFormat: 'not-observed', extraPasses: 0 }; }
+  get info() { return { id: FULL_MATERIALS_ID, state: this.state, scope: 'floor-and-all-courtyard-walls', wallIds: [...this.wallIds], atlasSideVertices: this.wallBindings.reduce((n,b)=>n+b.eligibleVertices,0), registeredRoots: this.roots.size, authoredCoverage: [...this.roots.values()].filter(r=>r.bindings.length).map(r=>({id:r.id, plasterVertices:r.bindings.reduce((n,b)=>n+b.eligibleVertices,0)})), authoredIds: [...this.roots.values()].filter(r => r.bindings.length).map(r => r.id), tileMetres: 4, colorSpace: 'srgb', mipmaps: true, anisotropy: 1, ...albedoBudget, extraPasses: 0 }; }
   private bindRoot(root: THREE.Object3D, record: { id: string; bindings: ReturnType<typeof bindSurface>[] }) {
     if (!this.plaster || this.disposed || record.bindings.length) return;
     try {

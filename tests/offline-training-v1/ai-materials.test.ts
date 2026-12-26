@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {AiMaterials,aiMaterialsEnabled} from '../../src/candidates/offline-training-v1/render/ai-materials.js';
+import {readFile} from 'node:fs/promises';
+import {AiMaterials,FullAiMaterials,aiMaterialsEnabled} from '../../src/candidates/offline-training-v1/render/ai-materials.js';
 const env='environment=courtyard-v1';
 test('AI materials require an explicit unique option and supported environment',()=>{
  assert(aiMaterialsEnabled('?'+env+'&materials=ai-courtyard-v1'));
@@ -25,4 +26,22 @@ test('disposal while loading rejects late texture publication and releases both 
  THREE.TextureLoader.prototype.loadAsync=()=>new Promise<THREE.Texture<HTMLImageElement>>(resolve=>pending.push(resolve));
  const owner=new AiMaterials(),{floor,wall}=setup(),map=floor.map;
  try{const task=owner.start(floor,wall);owner.dispose();for(const done of pending){const t=new THREE.Texture<HTMLImageElement>();t.addEventListener('dispose',()=>released++);done(t);}await task;assert.equal(floor.map,map);assert.equal(wall.geometry.attributes.aiSurfaceUv,undefined);assert.equal(released,2);}finally{owner.dispose();THREE.TextureLoader.prototype.loadAsync=original;}
+});
+
+test('both material modes describe their shipped albedo files, not a past generation or measured traffic', async()=>{
+ const dir=new URL('../../assets/environment/ai-courtyard-v1/',import.meta.url);
+ const files=await Promise.all(['ground.webp','wall.webp'].map(n=>readFile(new URL(n,dir))));
+ const sizes=files.map(b=>{
+   // The production albedos are opaque lossy WebP (VP8 key frame).
+   assert.equal(b.toString('ascii',12,16),'VP8 ');assert.equal(b.readUIntBE(23,3),0x9d012a);
+   return [b.readUInt16LE(26)&0x3fff,b.readUInt16LE(28)&0x3fff] as const;
+ });
+ const mipBytes=sizes.reduce((total,[w,h])=>{
+   let sum=0;for(;;){sum+=w*h*4;if(w===1 && h===1)break;w=Math.max(1,Math.floor(w/2));h=Math.max(1,Math.floor(h/2));}return total+sum;
+ },0);
+ for(const {info} of [new AiMaterials(),new FullAiMaterials()]){
+   assert.deepEqual(info.dimensions,sizes[0]);assert.deepEqual(info.dimensions,sizes[1]);
+   assert.equal(info.encodedAssetBytes,files.reduce((sum,b)=>sum+b.length,0));
+   assert.equal(info.estimatedRGBA8MipBytes,mipBytes);assert.equal(info.actualGPUFormat,'not-observed');
+ }
 });
