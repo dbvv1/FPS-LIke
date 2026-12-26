@@ -1,4 +1,4 @@
-import { groundMovement, movementPenalty } from './movement.js';
+import { groundMovement, movementPenalty, objectiveMotion } from './movement.js';
 import { beginReload, canActorFire, canStartReload, commitReloadIfDue, interruptReload, SPRINT_RAISE_TICKS, SPRINT_SPEED, SWITCH_RAISE_TICKS } from './reload.js';
 import { squadSpawn } from './squads.js';
 import { MAP } from '../content/map.js';
@@ -387,7 +387,7 @@ export class Game {
       if (pickup) s.bomb.carrier = pickup.id;
     }
     if (s.bomb.carrier) s.bomb.position = { ...s.actors.find(a => a.id === s.bomb.carrier)!.position };
-    const eligible = s.actors.filter(a => a.hp > 0 && a.input.interact && !a.reload && !a.sprint && Math.hypot(a.input.x, a.input.z) < 0.01 && (!a.velocity || Math.hypot(a.velocity.x, a.velocity.z) < 0.01) && (
+    const eligible = s.actors.filter(a => a.hp > 0 && a.input.interact && !a.reload && !a.sprint && objectiveMotion(a) === 'still' && (
       s.bomb.planted ? a.side === 'defend' && flatDistance(a.position, s.bomb.position) <= 1.6 : a.id === s.bomb.carrier && flatDistance(a.position, MAP.site) <= MAP.siteRadius
     ));
     const candidate = eligible.find(a => a.id === s.interaction?.actorId) ?? eligible[0];

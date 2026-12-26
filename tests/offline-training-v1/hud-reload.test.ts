@@ -213,3 +213,51 @@ test('actual HUD objective keeps old structure and displays relay AV only with e
     assert.doesNotMatch(candidate.node('relay-state').textContent,/中断|进行中/);
   }finally{candidate.dispose();game.dispose();}
 });
+
+test('carrier who holds E while moving inside the site sees why planting has not started', async () => {
+  const game = await Game.create(9, [
+    { id: 'player', team: 'amber', position: { x: 0, y: 0, z: 10 } },
+    { id: 'enemy', team: 'blue', position: { x: 10, y: 0, z: 14 } },
+  ], {}, { movement: 'ground-v1' });
+  const ui = mountHud();
+  const check = (copy: RegExp, progress: boolean) => {
+    ui.update(game.state);
+    assert.match(ui.node('goal').textContent, copy);
+    assert.equal(!ui.node('interaction').hidden, progress);
+  };
+  try {
+    game.step([{ actorId: 'player', type: 'move', x: 1, z: 0 }]);
+    check(/松开移动键.*按住 E 安放/, false);
+    game.step([{ actorId: 'player', type: 'interact', held: true }]);
+    check(/保持 E.*松开移动键/, false);
+    game.step([{ actorId: 'player', type: 'move', x: 0, z: 0 }]);
+    assert.ok(Math.abs(game.observe('player').self.velocity!.x) >= 0.01);
+    check(/保持 E.*等待滑行停止/, false);
+    for (let i = 0; !game.state.interaction && i < 120; i++) game.step();
+    assert.equal(game.state.interaction?.kind, 'plant');
+    check(/已抵达信标点/, true);
+    for (let i = 0; !game.state.bomb.planted && i < 200; i++) game.step();
+    assert.equal(game.state.bomb.planted, true, 'no second E edge needed');
+    check(/守住信标/, false);
+  } finally { ui.dispose(); game.dispose(); }
+});
+
+test('movement hint is local to the live carrier inside the site', async () => {
+  for (const mode of ['outside', 'ally-carrier', 'defender'] as const) {
+    const player = { id: 'player', team: mode === 'defender' ? 'blue' as const : 'amber' as const,
+      position: { x: 0, y: 0, z: mode === 'outside' ? 0 : 10 } };
+    const game = await Game.create(9, [player,
+      { id: 'opponent', team: mode === 'defender' ? 'amber' : 'blue' },
+      ...(mode === 'ally-carrier' ? [{ id: 'a-carrier', team: 'amber' as const }] : []),
+    ], { roundTicks: 8 });
+    const ui = mountHud();
+    try {
+      game.step([{ actorId: 'player', type: 'move', x: 1, z: 0 }]);
+      ui.update(game.state);
+      assert.doesNotMatch(ui.node('goal').textContent, /松开移动键|等待滑行停止/, mode);
+      while (game.state.phase === 'live') game.step();
+      ui.update(game.state);
+      assert.match(ui.node('goal').textContent, /本回合已结束/);
+    } finally { ui.dispose(); game.dispose(); }
+  }
+});

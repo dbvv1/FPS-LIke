@@ -4,6 +4,7 @@ import { WEAPONS } from '../content/weapons.js';
 import { localShotResult, weaponPose } from '../render/weapon.js';
 import { MAP } from '../content/map.js';
 import type { Observation } from '../sim/game.js';
+import { objectiveMotion } from '../sim/movement.js';
 import { getReloadSnapshot } from '../sim/reload.js';
 import { SECOND, type Actor, type GameState } from '../sim/types.js';
 import { TacticalRadar } from './tactical-radar.js';
@@ -148,6 +149,13 @@ export class Hud {
     element('side').textContent = player.side === 'attack' ? '进攻 / ATTACK' : '防守 / DEFEND';
     const d = Math.hypot(player.position.x - MAP.site.x, player.position.z - MAP.site.z);
     let goalText = state.bomb.planted ? player.side === 'defend' ? '信标已安放 · 靠近并按住 E 拆除' : '守住信标，直到引爆' : player.side === 'attack' ? d <= MAP.siteRadius ? '已抵达信标点 · 按住 E 安放' : '推进至信标区域 · 按住 E 安放' : '阻止安放，或守住回合时间';
+    if (canAct && !state.bomb.planted && state.bomb.carrier === player.id && d <= MAP.siteRadius) {
+      const motion = objectiveMotion(player);
+      if (motion !== 'still') {
+        const stop = motion === 'moving' ? '松开移动键并停稳' : '等待滑行停止';
+        goalText = player.input.interact ? `保持 E · ${stop}后开始安放` : `${stop}，再按住 E 安放`;
+      }
+    }
     if (state.actors.length === 10 && canAct && !state.bomb.planted && player.side === 'attack' && state.bomb.carrier !== player.id) {
       goalText = state.bomb.carrier ? '掩护携带信标的队友推进' : '信标掉落 · 靠近拾取后推进安放';
     }

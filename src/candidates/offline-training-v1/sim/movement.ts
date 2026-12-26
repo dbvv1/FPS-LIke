@@ -1,5 +1,5 @@
 import { SPRINT_SPEED } from './reload.js';
-import type { Input } from './types.js';
+import type { Actor, Input } from './types.js';
 // Source-style order: ground friction, then acceleration along wish direction.
 // World units are provisionally metres; parameters are a project calibration, not a CS2 measurement.
 export const MOVEMENT = Object.freeze({ runSpeed: 4.5, sprintSpeed: SPRINT_SPEED, walkSpeed: 2.3, crouchSpeed: 1.7, friction: 5.2, stopSpeed: 80 * 0.0254, acceleration: 5.5, accurateRatio: 0.34 });
@@ -20,6 +20,11 @@ export function groundMovement(initial: Velocity, input: Input, dt: number, spri
     velocity.x += x * add; velocity.z += z * add;
   }
   return { velocity, translation: { x: velocity.x * dt, y: -0.12 * dt, z: velocity.z * dt } };
+}
+// Objective progress requires both released movement intent and a settled body.
+export function objectiveMotion(actor: Pick<Actor, 'input' | 'velocity'>): 'moving' | 'coasting' | 'still' {
+  if (!(Math.hypot(actor.input.x, actor.input.z) < 0.01)) return 'moving';
+  return actor.velocity && !(Math.hypot(actor.velocity.x, actor.velocity.z) < 0.01) ? 'coasting' : 'still';
 }
 export function movementPenalty(velocity: Velocity) {
   return Math.max(0, Math.min(1, (Math.hypot(velocity.x, velocity.z) / MOVEMENT.runSpeed - MOVEMENT.accurateRatio) / (1 - MOVEMENT.accurateRatio)));
