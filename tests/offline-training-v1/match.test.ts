@@ -55,7 +55,8 @@ test('practice chooses one supported objective outcome by count, then recency, w
 test('MatchPanel preserves final-score contract alongside practice advice and corrects halftime role for both sides', async () => {
   class Element {
     id=''; textContent=''; innerHTML=''; firstChild={textContent:''}; children:Element[]=[];
-    classList={add(_name:string){}}; setAttribute(_name:string,_value:string){} after(_node:Element){}
+    attributes=new Map<string,string>();
+    classList={add(_name:string){}}; setAttribute(name:string,value:string){this.attributes.set(name,value);} after(_node:Element){}
     querySelector(selector:string){return node(selector.slice(1));}
     replaceChildren(){this.children=[];} append(child:Element){this.children.push(child);}
   }
@@ -69,6 +70,7 @@ test('MatchPanel preserves final-score contract alongside practice advice and co
     for(let round=1;round<=6;round++){
       game.step();const player=game.state.actors.find(a=>a.id==='player')!;
       match.observe(game.state,player);panel.update(game.state,player,match.summary);
+      assert.equal(node('next').attributes.get('aria-describedby'), round===6 ? 'redeploy-hint' : 'play-lock-hint');
       if(round===3) assert.match(node('match-description').textContent,/下一回合转为进攻/);
       if(round<6){assert.doesNotMatch(node('match-description').textContent,/下一场练习/);game.nextRound();}
     }
@@ -79,6 +81,7 @@ test('MatchPanel preserves final-score contract alongside practice advice and co
     const restarted=await Game.create(8,[{id:'player',team:'blue'},{id:'bot',team:'amber'}],{roundTicks:1});
     try {
       panel.update(restarted.state,restarted.state.actors.find(a=>a.id==='player')!,match.summary);
+      assert.equal(node('next').attributes.get('aria-describedby'),'play-lock-hint');
       assert.doesNotMatch(node('match-description').textContent,/下一场练习/);
     } finally {restarted.dispose();}
   } finally {

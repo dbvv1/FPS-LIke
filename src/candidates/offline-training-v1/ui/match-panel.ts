@@ -46,6 +46,7 @@ export class MatchPanel {
     const signature = JSON.stringify(copy);
     if (signature !== this.signature) {
       this.signature = signature;
+      document.getElementById('next')!.setAttribute('aria-describedby', summary.complete ? 'redeploy-hint' : 'play-lock-hint');
       this.panel.querySelector('#match-title')!.textContent = copy.title;
       // Retain "最终比分" in #match-description for full-match smoke verification while surfacing practice guidance.
       this.panel.querySelector('#match-description')!.textContent = copy.nextPractice ? `${copy.description} ${copy.nextPractice}` : copy.description;

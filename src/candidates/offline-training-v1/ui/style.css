@@ -177,3 +177,9 @@
 #relay-record-indicator{position:fixed;top:35px;right:80px;color:#ffe1ac;background:#152a31df;border:1px solid #e6bf7b6a;padding:4px 7px;font:600 10px/1.4 system-ui;pointer-events:none}
 
 .footnote .asset-credits{color:#8ee7d8;text-decoration:underline;text-underline-offset:2px}
+
+/* Keep the visible caption and the active button's accessible description in sync. */
+.action-hint{margin:8px 0 0;color:#cfe2e2;font-size:13px;line-height:1.6}
+.action-hint kbd{font:600 1em/1.2 monospace;color:inherit;border:1px solid currentColor;border-radius:3px;padding:0 .25em}
+#redeploy-hint,#next:not([hidden])[aria-describedby="redeploy-hint"]~#play-lock-hint{display:none}
+#next:not([hidden])[aria-describedby="redeploy-hint"]~#redeploy-hint{display:block}
