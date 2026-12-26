@@ -71,6 +71,12 @@ export function patchFrozenRunner(original, identity) {
   return code;
 }
 
+// Preserve the original receiver's TS loader, including Node 22 on Windows.
+export function frozenLaunchArgs(code, out) {
+  return ['--import', 'tsx', '--input-type=module', '--eval', code, '--',
+    '--sha', SHA, '--pair', 'relay-panels', '--renderer', 'gpu', '--out', out];
+}
+
 function main() {
   const { values } = parseArgs({ options: { 'collect-on-repeat-mismatch': { type: 'boolean' }, 'source-dir': { type: 'string' }, out: { type: 'string' } } });
   assert.ok(values['collect-on-repeat-mismatch'] && values['source-dir'] && values.out,
@@ -96,8 +102,7 @@ function main() {
     frozenRunnerSha256: ORIGINAL_HASH, gameCommit: SHA, gameTree: TREE };
   const code = patchFrozenRunner(original, identity);
   // Node resolves imports and import.meta.url relative to the frozen tools directory.
-  const run = spawnSync(process.execPath, ['--input-type=module', '--eval', code, '--',
-    '--sha', SHA, '--pair', 'relay-panels', '--renderer', 'gpu', '--out', out],
+  const run = spawnSync(process.execPath, frozenLaunchArgs(code, out),
     { cwd: resolve(game, 'tools'), stdio: 'inherit', windowsHide: true });
   if (run.error) throw run.error;
   process.exitCode = run.status ?? 1;

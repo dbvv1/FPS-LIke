@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { repeatCheck, patchFrozenRunner } from '../tools/capture-relay-collect-strict.mjs';
+import { repeatCheck, patchFrozenRunner, frozenLaunchArgs } from '../tools/capture-relay-collect-strict.mjs';
 
 const hash = b => createHash('sha256').update(b).digest('hex');
 const frame = () => Buffer.alloc(1280 * 720 * 4, 0);
@@ -46,4 +46,11 @@ test('large RGB differences never qualify as exact, even when evidence collectio
   for(let i=3;i<1280*4;i+=4)b[i]=0;
   repeatCheck(capture('A1',frame()),capture('A2',b),report);
   assert.equal(report.repeatChecks[0].exact,false);assert.equal(report.repeatChecks[0].changedPixels,1280);assert.equal(report.repeatChecks[0].maxAbsChannel,255);
+});
+test('frozen child preserves tsx loader, pinned capture flags and argv order', () => {
+  const code = "console.log('fixture only')";
+  assert.deepEqual(frozenLaunchArgs(code, 'output fixture'), [
+    '--import','tsx','--input-type=module','--eval',code,'--','--sha',
+    '7b7065bb935f9261a41e3b0d45f7988eb50d362d','--pair','relay-panels','--renderer','gpu','--out','output fixture'
+  ]);
 });
