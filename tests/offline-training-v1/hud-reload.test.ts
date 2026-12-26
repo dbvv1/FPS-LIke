@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Game } from '../../src/candidates/offline-training-v1/sim/game.js';
+import { Game, type Observation } from '../../src/candidates/offline-training-v1/sim/game.js';
 import { WEAPONS } from '../../src/candidates/offline-training-v1/content/weapons.js';
 import { type GameState, type WeaponId } from '../../src/candidates/offline-training-v1/sim/types.js';
 import { MouseSensitivity } from '../../src/candidates/offline-training-v1/input/sensitivity.js';
@@ -45,9 +45,9 @@ function mountHud(search?:string) {
   return {
     hud,
     node,
-    update(state: GameState, wall = 0) {
+    update(state: GameState, wall = 0, observed?: Observation) {
       const before = JSON.stringify(state);
-      hud.update(state, state.actors.find(a => a.id === 'player')!, wall);
+      hud.update(state, state.actors.find(a => a.id === 'player')!, wall, undefined, observed);
       assert.equal(JSON.stringify(state), before, 'HUD must not rewrite the terminal snapshot');
       return {
         text: node('reload').textContent,
@@ -307,3 +307,53 @@ for (const ending of ['defuse', 'explosion'] as const) {
     } finally { ui.dispose(); game.dispose(); }
   });
 }
+
+test('ordinary squad HUD does not ask a second defender to take an occupied beacon', async () => {
+  const site = { x: 0, y: 0, z: 10 };
+  const game = await Game.create(7, [
+    { id: 'a-carrier', team: 'amber', position: site },
+    { id: 'player', team: 'blue', position: { ...site, x: -1 } },
+    { id: 'ally', team: 'blue', position: { ...site, x: 1 }, bot: 'normal' },
+    ...Array.from({length: 4}, (_, n) => ({ id: 'other-a' + n, team: 'amber' as const })),
+    ...Array.from({length: 3}, (_, n) => ({ id: 'other-d' + n, team: 'blue' as const })),
+  ], {}, { formation: 'squads-v1' });
+  const ui = mountHud();
+  const update = () => ui.update(game.state, 0, game.observe('player'));
+  const interact = (actorId: string, held: boolean) => game.step([{ actorId, type: 'interact', held }]);
+  try {
+    interact('a-carrier', true);
+    update();
+    assert.equal(game.observe('player').alliedInteraction, null);
+    assert.doesNotMatch(ui.node('goal').textContent, /队友正在拆除/);
+    for (let i = 0; !game.state.bomb.planted && i < 185; i++) game.step();
+    assert.ok(game.state.bomb.planted);
+    interact('ally', true);
+    interact('player', true);
+    update();
+    assert.equal(game.observe('player').alliedInteraction?.actorId, 'ally');
+    assert.equal(game.observe('a-carrier').alliedInteraction, null);
+    assert.equal(ui.node('interaction').hidden, true);
+    assert.match(ui.node('goal').textContent, /队友正在拆除/);
+    assert.doesNotMatch(ui.node('goal').textContent, /按住 E/);
+    ui.update(game.state); // Legacy/snapshot-only view has no team observation.
+    assert.match(ui.node('goal').textContent, /按住 E 拆除/);
+
+    // The player's already-held E takes over on the first eligible tick.
+    interact('ally', false);
+    update();
+    assert.equal(game.state.interaction?.actorId, 'player');
+    assert.equal(ui.node('interaction').hidden, false);
+    assert.match(ui.node('goal').textContent, /保持 E.*拆除/);
+    interact('player', false);
+    update();
+    assert.equal(game.state.interaction, null);
+    assert.match(ui.node('goal').textContent, /按住 E 拆除/);
+    assert.equal(ui.node('interaction').hidden, true);
+    interact('player', true);
+    for (let i = 0; game.state.phase === 'live' && i < 305; i++) game.step();
+    update();
+    assert.equal(game.state.result?.reason, 'defuse');
+    assert.match(ui.node('goal').textContent, /已拆除.*本回合已结束/);
+    assert.equal(ui.node('interaction').hidden, true);
+  } finally { ui.dispose(); game.dispose(); }
+});

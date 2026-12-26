@@ -149,6 +149,13 @@ export class Hud {
     element('side').textContent = player.side === 'attack' ? '进攻 / ATTACK' : '防守 / DEFEND';
     const d = Math.hypot(player.position.x - MAP.site.x, player.position.z - MAP.site.z);
     let goalText = state.bomb.planted ? player.side === 'defend' ? '信标已安放 · 靠近并按住 E 拆除' : '守住信标，直到引爆' : player.side === 'attack' ? d <= MAP.siteRadius ? '已抵达信标点 · 按住 E 安放' : '推进至信标区域 · 按住 E 安放' : '阻止安放，或守住回合时间';
+    // The same ally-scoped observation used by squad coordination tells us who
+    // owns this interaction; the global snapshot must not reveal enemy actions.
+    if (canAct && player.side === 'defend' && state.bomb.planted &&
+        observed?.self.id === player.id && observed.alliedInteraction?.kind === 'defuse') {
+      goalText = observed.alliedInteraction.actorId === player.id
+        ? '保持 E，直至拆除完成' : '队友正在拆除信标 · 掩护队友';
+    }
     if (canAct && !state.bomb.planted && state.bomb.carrier === player.id && d <= MAP.siteRadius) {
       const motion = objectiveMotion(player);
       if (motion !== 'still') {
