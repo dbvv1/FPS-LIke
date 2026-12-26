@@ -16,7 +16,6 @@ import hashlib
 import json
 import math
 from pathlib import Path
-import cv2
 import numpy as np
 from PIL import Image
 
@@ -37,6 +36,7 @@ def linear_to_srgb(lin_01: np.ndarray) -> np.ndarray:
 
 
 def periodic_blur(arr: np.ndarray, sigma: float) -> np.ndarray:
+    import cv2
     k = max(3, int(round(sigma * 3)) * 2 + 1)
     pad = k // 2
     if arr.ndim == 2:
@@ -410,7 +410,7 @@ def encode_rle_channel(chan: bytes) -> bytes:
     return bytes(out)
 
 
-def write_radiance_rle_hdr(lin_rgb: np.ndarray, out_hdr: Path) -> dict[str, object]:
+def write_radiance_rle_hdr(lin_rgb: np.ndarray, out_hdr: Path, *, legacy_quantization: bool = True) -> dict[str, object]:
     """Write Radiance 32-bit Adaptive RLE .hdr compatible with Three.js r180+ HDRLoader."""
     h, w, _ = lin_rgb.shape
     max_c = np.max(lin_rgb, axis=-1)
@@ -423,11 +423,13 @@ def write_radiance_rle_hdr(lin_rgb: np.ndarray, out_hdr: Path) -> dict[str, obje
     g_u8 = np.clip((lin_rgb[..., 1] * scale).astype(np.int32), 0, 255).astype(np.uint8)
     b_u8 = np.clip((lin_rgb[..., 2] * scale).astype(np.int32), 0, 255).astype(np.uint8)
     e_u8 = np.clip(ee, 0, 255).astype(np.uint8)
-    # RLE-friendly 3-LSB mantissa quantization on non-peak smooth sky texels cuts .hdr from 4.65 MiB -> <1.1 MiB with >48dB fidelity
-    non_solar = max_c < 2.2
-    r_u8 = np.where(non_solar, (r_u8 & 0xF0) | (r_u8 >> 4), r_u8).astype(np.uint8)
-    g_u8 = np.where(non_solar, (g_u8 & 0xF0) | (g_u8 >> 4), g_u8).astype(np.uint8)
-    b_u8 = np.where(non_solar, (b_u8 & 0xF0) | (b_u8 >> 4), b_u8).astype(np.uint8)
+    # Preserve shipped legacy four-bit mantissas by default.
+    # Local visible-dome trials preserve ordinary RGBE mantissa precision.
+    if legacy_quantization:
+        non_solar = max_c < 2.2
+        r_u8 = np.where(non_solar, (r_u8 & 0xF0) | (r_u8 >> 4), r_u8).astype(np.uint8)
+        g_u8 = np.where(non_solar, (g_u8 & 0xF0) | (g_u8 >> 4), g_u8).astype(np.uint8)
+        b_u8 = np.where(non_solar, (b_u8 & 0xF0) | (b_u8 >> 4), b_u8).astype(np.uint8)
     r_u8[0, :] = r_u8[0, 0]; g_u8[0, :] = g_u8[0, 0]; b_u8[0, :] = b_u8[0, 0]; e_u8[0, :] = e_u8[0, 0]
     r_u8[-1, :] = r_u8[-1, 0]; g_u8[-1, :] = g_u8[-1, 0]; b_u8[-1, :] = b_u8[-1, 0]; e_u8[-1, :] = e_u8[-1, 0]
 
@@ -606,6 +608,7 @@ def audit_family(
     if issues:
         raise RuntimeError(f"PBR audit failed for {name}: {issues}")
 
+    import cv2
     lap = cv2.Laplacian(lums.astype(np.float32), cv2.CV_32F, ksize=3)
     lap_std = float(np.std(lap))
     return {

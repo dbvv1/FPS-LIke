@@ -16,3 +16,6 @@ web-dist/
 
 # Python authoring-tool caches.
 __pycache__/
+
+# Private optional material trial; never part of Sites or committed assets.
+/.local-only/

@@ -1,6 +1,29 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
+export const localSkyURL = '/__fps-local-sky/sky_equirect_rgbe8.hdr';
+export function wantsLocalSky(location: Pick<Location, 'hostname' | 'hash'> | undefined) {
+  return location?.hostname === '127.0.0.1' && location.hash === '#local-sky-rgbe8';
+}
+export async function loadLocalDome(
+  load: (url: string) => Promise<THREE.DataTexture>,
+  isDisposed: () => boolean,
+  swap: (texture: THREE.DataTexture) => void,
+): Promise<'ready'|'fallback'|'disposed'> {
+  let texture: THREE.DataTexture | undefined;
+  try {
+    texture = await load(localSkyURL);
+    if (isDisposed()) { texture.dispose(); return 'disposed'; }
+    if (texture.image.width !== 2048 || texture.image.height !== 1024) throw new Error('Unexpected local dome dimensions');
+    texture.minFilter = THREE.LinearFilter; texture.magFilter = THREE.LinearFilter; texture.needsUpdate = true;
+    swap(texture);
+    return 'ready';
+  } catch {
+    texture?.dispose();
+    return isDisposed() ? 'disposed' : 'fallback';
+  }
+}
+
 const skyHdrURL = new URL('../../../../assets/environment/pbr-courtyard-v2/sky_equirect.hdr', import.meta.url).href;
 
 /**
@@ -14,7 +37,7 @@ export type CourtyardSky = {
   mesh: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   environment: THREE.WebGLRenderTarget | null;
   settled: boolean;
-  info: { hdrFile: string; hdrLoaded: boolean; pmremActive: boolean; resolution: readonly [number, number] };
+  info: { hdrFile: string; hdrLoaded: boolean; pmremActive: boolean; resolution: readonly [number, number]; localDome?: { state: 'loading'|'ready'|'fallback'; file: string } };
   dispose(): void;
 };
 
@@ -141,6 +164,10 @@ export function createCourtyardSky(
 
   let environment: THREE.WebGLRenderTarget | null = null;
   let hdrEquirect: THREE.DataTexture | null = null;
+  let originalHDRReady = false;
+  const localRequested = typeof window !== 'undefined' && wantsLocalSky(window.location);
+  let localDomeState: 'loading'|'ready'|'fallback' = 'loading';
+  let localDomeTex: THREE.DataTexture | null = null;
   let disposed = false;
   let settled = !(typeof window !== 'undefined' && typeof fetch === 'function');
 
@@ -158,7 +185,7 @@ export function createCourtyardSky(
 
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
     const loader = new HDRLoader();
-    loader.loadAsync(skyHdrURL).then(hdrTex => {
+    loader.loadAsync(skyHdrURL).then(async hdrTex => {
       if (disposed) {
         hdrTex.dispose();
         return;
@@ -179,14 +206,29 @@ export function createCourtyardSky(
         material.uniforms['uHasEquirect']!.value = 1;
         onEnvironment?.(nextEnv.texture);
         prevEnv?.dispose();
+        originalHDRReady = true;
+        // PMREM owns its separate render target. Only the visible dome switches;
+        // no environment recomputation or intensity change on the trial path.
+        if (localRequested) {
+          const result = await loadLocalDome(url => loader.loadAsync(url), () => disposed, texture => {
+            material.uniforms['uEquirectMap']!.value = texture;
+            localDomeTex = texture;
+            hdrEquirect?.dispose();
+            hdrEquirect = null;
+          });
+          if (result !== 'disposed') localDomeState = result;
+        }
       } catch {
         hdrTex.dispose();
         hdrEquirect = null;
+        originalHDRReady = false;
+        localDomeState = 'fallback';
       } finally {
         settled = true;
       }
     }).catch(() => {
       // Retain procedural sky fallback if offline test fixture blocks HDR fetch
+      localDomeState = 'fallback';
       settled = true;
     });
   }
@@ -202,9 +244,10 @@ export function createCourtyardSky(
     get info() {
       return {
         hdrFile: 'sky_equirect.hdr',
-        hdrLoaded: hdrEquirect !== null,
+        hdrLoaded: originalHDRReady,
         pmremActive: environment !== null,
         resolution: [2048, 1024] as const,
+        ...(localRequested ? { localDome: { state: localDomeState, file: localSkyURL } } : {}),
       };
     },
     dispose() {
@@ -214,6 +257,10 @@ export function createCourtyardSky(
       environment = null;
       hdrEquirect?.dispose();
       hdrEquirect = null;
+      originalHDRReady = false;
+      localDomeTex?.dispose();
+      localDomeTex = null;
+      material.uniforms['uEquirectMap']!.value = placeholderTex;
       placeholderTex.dispose();
     },
   };
