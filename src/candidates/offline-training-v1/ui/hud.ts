@@ -1,3 +1,5 @@
+import { relayPilotEnabled } from '../relay-pilot-route.js';
+import { relayAttackBrief } from './relay-deployment.js';
 import { MouseSensitivity } from '../input/sensitivity.js';
 import { SensitivityMenu } from './sensitivity-menu.js';
 import { WEAPONS } from '../content/weapons.js';
@@ -23,6 +25,7 @@ function setTacticalProgress(id: string, progress: number) {
   el.setAttribute?.('aria-valuenow', clamped.toFixed(3));
 }
 export class Hud {
+  private readonly relayPilot = relayPilotEnabled(globalThis.location?.search ?? '');
   private localRecording?: ReturnType<typeof mountRelayRecording>;
   mountLocalRecording(audio: RelayRecordAudio) {
     if (!relayRecordingEnabled(globalThis.location?.search ?? '') || this.localRecording) return;
@@ -84,7 +87,7 @@ export class Hud {
       element('start').hidden = !!result; element('next').hidden = !result;
       element('menu-kicker').textContent = result ? `回合 ${state.round} 结束` : state.tick ? '已暂停' : '训练部署';
       element('menu-title').textContent = result ? result.team === player.team ? '这一回合，拿下了。' : '调整路线，再来一局。' : player.hp <= 0 ? '已被击倒 · 回合仍在进行' : state.tick ? '战场正在等你' : '准备进入中继场';
-      element('menu-description').textContent = result ? ({ elimination: result.team === player.team ? '对手被全部击倒。' : '你方成员全部倒下。下一回合可尝试更隐蔽的路线。', timeout: '回合时间结束，防守方守住了中继场。', explosion: '信标已引爆，进攻方完成目标。', defuse: '信标已拆除，防守方完成目标。' }[result.reason]) : player.hp <= 0 ? '你已被击倒。本回合仍在进行；点击继续等待结算，或重新开始训练。' : '先清理对手，或推进目标点。按住 E 安放 / 拆除；移动、开枪、换弹会中断进度。';
+      element('menu-description').textContent = result ? ({ elimination: result.team === player.team ? '对手被全部击倒。' : '你方成员全部倒下。下一回合可尝试更隐蔽的路线。', timeout: '回合时间结束，防守方守住了中继场。', explosion: '信标已引爆，进攻方完成目标。', defuse: '信标已拆除，防守方完成目标。' }[result.reason]) : player.hp <= 0 ? '你已被击倒。本回合仍在进行；点击继续等待结算，或重新开始训练。' : relayAttackBrief(this.relayPilot, state, player) ?? '先清理对手，或推进目标点。按住 E 安放 / 拆除；移动、开枪、换弹会中断进度。';
       element('start').firstChild!.textContent = state.tick ? '继续回合 ' : '进入靶场 ';
     }
     if (!menu.open) { menu.showModal(); this.focusMenuAction(); }

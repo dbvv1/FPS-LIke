@@ -3,13 +3,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MAP } from '../content/map.js';
 import { RelayPanelAssets, RELAY_PANELS_ID, type RelayPanelLoad } from './relay-panel-assets.js';
 
-export const RELAY_PILOT_ID = 'relay-service-v1';
-export function relayPilotEnabled(search: string) {
-  const p = new URLSearchParams(search);
-  const exact = (key: string, value: string) => p.getAll(key).length === 1 && p.get(key) === value;
-  return exact('relayPilot', RELAY_PILOT_ID) && exact('gameplay', 'offline-training-v1')
-    && exact('environment', 'courtyard-v1') && exact('dressing', 'courtyard-dressing-v1');
-}
+import { RELAY_PILOT_ID, relayPilotEnabled } from '../relay-pilot-route.js';
+export { RELAY_PILOT_ID, relayPilotEnabled } from '../relay-pilot-route.js';
 
 export function relayPanelsEnabled(search: string) {
   const p=new URLSearchParams(search);
