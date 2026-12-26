@@ -215,7 +215,9 @@ export function buildRadarSnapshot(
   // instead of piling onto clamped teammate chevrons at the top bezel.
   const siteTerrain = projectToRadar(ox, oz, viewYaw, MAP.site.x, MAP.site.z, center, RADAR_SCALE, 260);
   const siteOffRadar = Math.hypot(siteTerrain.x - center, siteTerrain.y - center) > RADAR_RADIUS - 10;
-  const remainingBombSec = state.bomb.planted && state.bomb.explodeAt !== null
+  // Settlement keeps the plant location and deadline in the historical snapshot.
+  const liveBeacon = state.phase === 'live' && state.bomb.planted;
+  const remainingBombSec = liveBeacon && state.bomb.explodeAt !== null
     ? (state.bomb.explodeAt - state.time) / SECOND
     : Infinity;
   const site = {
@@ -224,15 +226,15 @@ export function buildRadarSnapshot(
     clamped: siteOffRadar,
     angle: siteTerrain.angle,
     radiusPx: MAP.siteRadius * RADAR_SCALE,
-    planted: state.bomb.planted,
-    urgent: state.bomb.planted && remainingBombSec <= 10,
+    planted: liveBeacon,
+    urgent: liveBeacon && remainingBombSec <= 10,
   };
 
   const canSeeUnplantedBomb = player.side === 'attack';
   let droppedBomb: RadarPoint | null = null;
-  if (state.bomb.planted) {
+  if (liveBeacon) {
     droppedBomb = projectToRadar(ox, oz, viewYaw, state.bomb.position.x, state.bomb.position.z, center);
-  } else if (canSeeUnplantedBomb && !state.bomb.carrier) {
+  } else if (state.phase === 'live' && canSeeUnplantedBomb && !state.bomb.carrier) {
     droppedBomb = projectToRadar(ox, oz, viewYaw, state.bomb.position.x, state.bomb.position.z, center);
   }
 
@@ -640,14 +642,14 @@ export class TacticalRadar {
 
     // Planted or Dropped Beacon Badge (drawn on top with high-contrast square/crosshair badge)
     if (bombDrawPos) {
-      const pulse = state.bomb.planted
+      const pulse = snap.site.planted
         ? 6.4 + Math.sin((state.time / SECOND) * (snap.site.urgent ? 14 : 7)) * 0.9
         : 5.4;
       ctx.save();
       ctx.translate(bombDrawPos.x, bombDrawPos.y);
       ctx.fillStyle = '#051117';
       ctx.fillRect(-pulse * 0.5 - 1.2, -pulse * 0.5 - 1.2, pulse + 2.4, pulse + 2.4);
-      ctx.fillStyle = state.bomb.planted ? (snap.site.urgent ? '#ff6a4d' : '#ffad42') : '#ffd67e';
+      ctx.fillStyle = snap.site.planted ? (snap.site.urgent ? '#ff6a4d' : '#ffad42') : '#ffd67e';
       ctx.fillRect(-pulse * 0.5, -pulse * 0.5, pulse, pulse);
       ctx.strokeStyle = '#fff5df';
       ctx.lineWidth = 0.9;

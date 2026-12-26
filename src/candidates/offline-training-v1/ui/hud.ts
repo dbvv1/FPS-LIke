@@ -217,7 +217,9 @@ export class Hud {
 
     const radarSnap = this.radar.render(state, player, effectiveYaw, observed ?? null);
     const enemyContacts = radarSnap.contacts.filter(c => c.kind !== 'ally').length;
-    element('radar-intel').textContent = state.bomb.planted
+    element('radar-intel').textContent = state.phase === 'over'
+      ? (state.result?.reason === 'defuse' ? '信标已拆除' : state.result?.reason === 'explosion' ? '信标已引爆' : '回合结束')
+      : radarSnap.site.planted
       ? '信标激活'
       : enemyContacts > 0
         ? `接触 ${enemyContacts}`

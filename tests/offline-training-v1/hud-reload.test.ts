@@ -5,6 +5,8 @@ import { WEAPONS } from '../../src/candidates/offline-training-v1/content/weapon
 import { type GameState, type WeaponId } from '../../src/candidates/offline-training-v1/sim/types.js';
 import { MouseSensitivity } from '../../src/candidates/offline-training-v1/input/sensitivity.js';
 import { reviewedTrainingSearch } from '../../src/default-route.js';
+import { buildRadarSnapshot } from '../../src/candidates/offline-training-v1/ui/tactical-radar.js';
+import { SECOND } from '../../src/candidates/offline-training-v1/sim/types.js';
 import { Hud } from '../../src/candidates/offline-training-v1/ui/hud.js';
 
 // Only DOM storage is substituted. The constructor/update, weapon pose and Game
@@ -261,3 +263,47 @@ test('movement hint is local to the live carrier inside the site', async () => {
     } finally { ui.dispose(); game.dispose(); }
   }
 });
+
+for (const ending of ['defuse', 'explosion'] as const) {
+  test(`radar retires the live beacon when a real round ends by ${ending}`, async () => {
+    const game = await Game.create(7, [
+      { id: 'attacker', team: 'amber', position: { x: 0, y: 0, z: 10 } },
+      { id: 'player', team: 'blue', position: { x: 1, y: 0, z: 10 } },
+    ]);
+    const ui = mountHud();
+    const radar = () => buildRadarSnapshot(game.state, game.observe('player').self, 0);
+    try {
+      game.step([{ actorId: 'attacker', type: 'interact', held: true }]);
+      for (let i=0; !game.state.bomb.planted && i<200; i++) game.step();
+      assert.ok(game.state.bomb.planted);
+      const deadline = game.state.bomb.explodeAt!;
+      for (let i=0; deadline - game.state.time > 9 * SECOND && i<1000; i++) game.step();
+      ui.update(game.state);
+      assert.equal(ui.node('radar-intel').textContent, '信标激活');
+      assert.equal(radar().site.urgent, true);
+      assert.ok(radar().droppedBomb);
+      assert.match(ui.node('radio-feed').innerHTML, /信标即将引爆/);
+      if (ending === 'defuse') {
+        game.step([{ actorId: 'player', type: 'interact', held: true }]);
+        assert.equal(game.state.interaction?.kind, 'defuse');
+        game.step([{ actorId: 'player', type: 'interact', held: false }]);
+        assert.equal(game.state.interaction, null);
+        ui.update(game.state);
+        assert.equal(ui.node('radar-intel').textContent, '信标激活', 'interruption is not successful removal');
+        game.step([{ actorId: 'player', type: 'interact', held: true }]);
+      }
+      for (let i=0; game.state.phase==='live' && i<600; i++) game.step();
+      assert.equal(game.state.result?.reason, ending);
+      assert.equal(game.state.bomb.planted, true, 'historical plant survives settlement');
+      assert.equal(game.state.bomb.explodeAt, deadline);
+      ui.update(game.state);
+      assert.match(ui.node('goal').textContent, /本回合已结束/);
+      assert.equal(ui.node('radio-feed').innerHTML, '');
+      assert.equal(ui.node('timer').classList.contains('urgent'), false);
+      assert.equal(ui.node('radar-intel').textContent, ending === 'defuse' ? '信标已拆除' : '信标已引爆');
+      assert.equal(radar().site.urgent, false);
+      assert.equal(radar().site.planted, false, 'site ring returns to neutral');
+      assert.equal(radar().droppedBomb, null, 'completed objective is not a live badge');
+    } finally { ui.dispose(); game.dispose(); }
+  });
+}
