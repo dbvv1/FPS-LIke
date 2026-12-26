@@ -50,7 +50,10 @@ export class CourtyardPbrPack {
   private state: 'idle' | 'loading' | 'ready' | 'fallback' | 'disposed' = 'idle';
 
   get info() {
+    const f = this.boundFloor;
     return { id: 'pbr-courtyard-v2', state: this.state, mapsLoaded: this.textures.length,
+      floorAnisotropy: f?.map && f.normalMap && f.aoMap && f.roughnessMap === f.aoMap
+        ? { albedo: f.map.anisotropy, normal: f.normalMap.anisotropy, orm: f.aoMap.anisotropy } : null,
       floorNormalScale: this.boundFloor?.normalMap ? this.boundFloor.normalScale.toArray() : null };
   }
 

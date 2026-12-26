@@ -70,3 +70,9 @@ node --import tsx tools/capture-quality-pair.mjs --commit <40位实际HEAD> --pa
 只在该固定采集入口额外等待：原 art/全材质、14 张 PBR pack 贴图、建筑批次、HDR/PMREM、全部目标模型及 B 的实际双面 GLB 资源均 non-fallback。先画一张不发布的准备帧以建立实际可见场景和后处理程序，再等待显式编译完成；检查真实 WebGL program LINK_STATUS、shader error、context loss、GL error 和正 draw calls，12 个固定预热绘制完成后才允许 `window.__shot.ready`/PNG。runner 拒绝均匀色的 PNG，核同镜头/状态/渲染环境和重复结果。不是用 `pbrPresented=settled` 或普通入口提前置位的 compile flag 当成功。
 
 `relayCapture.environmentBound` 记录实际天空 PMREM 是否绑定场景，GPU 模式必须为 true 且 renderer 识别到 GPU；软件路径按现有游戏有意省略 IBL，即使 HDR 资源成功加载，必须为 false。软件 A/B 只能作布局/渲染功能诊断。未测试真实 Chromium/GPU、未看游戏实景：当前云端 Chromium CDN 明确拒绝且预览本机连接不可用，不绕过。此 runner 的接口替身负例和生产构建不等同真实跑通，不能据此改默认或评判画质。
+
+### 私有地坪 V2b 对照（与面板、天空、法线强度试验分开）
+
+仅供单因素材质诊断，不随网站发布。把已校验的 V2b 三张图 `ground.webp`、`ground_normal.webp`、`ground_orm.webp` 放入忽略目录 `.local-only/ground-v2b/`，运行 `npm ci && npm run build:sites && node tools/serve-local-ground.mjs`。使用终端输出的 A、B 地址分别**全新导航**；B 只多 `#local-ground-v2b`。A/B 在同一构建、同一固定机位保留程序化检修站，均不使用其他试验开关。三个文件均以长度和 SHA-256 验证，不对外提供预览服务。
+
+保留原 4 m UV、地坪法线 2.75、粗糙度和光照。A 的完整材质就绪后，B 才把三图一起绑定到实际地坪：基础色和宏观第二采样共用一个 map，ORM 同时供 AO 与粗糙度读取。两次导航须核对 `__shot.renderInfo.pbrPipeline.pack.floorAnisotropy` 的三项实际值相同。B 捕获须等 `__shot.renderInfo.localGround` 为 `state: ready, bound: true`；缺图或指纹不符保留原地面且不会出具 B。诊断叠加会同时保留 A 纹理，不能据此估算只发 B 的显存或加载成本。尚未做真实 GPU 画面对照，不替换默认。

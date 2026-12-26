@@ -1,3 +1,4 @@
+import { localGroundReady, wantsLocalGround } from '../render/local-ground.js';
 import { createCaptureCanvas, captureOutput } from '../../../capture/output.js';
 import { qualityCaptureOptions, CAPTURE_SIZE, relayResourceState, relayDrawEvidence } from './quality-route.js';
 import { prepareReplay, REPLAY } from './replay.js';
@@ -38,7 +39,8 @@ try {
   view.resize();
   const replay = await prepareReplay(lifetime);
   const deadline = performance.now() + 15000;
-  const assetsReady=()=>options.relay?relayResourceState(view.info,view.relayCaptureEvidence.skySettled,options.relay)==='ready':view.info.art?.state==='ready'&&(!view.info.materials||view.info.materials.state==='ready');
+  const needsGround = wantsLocalGround(location);
+  const assetsReady=()=> (!needsGround || localGroundReady(view.info.localGround)) && (options.relay?relayResourceState(view.info,view.relayCaptureEvidence.skySettled,options.relay)==='ready':view.info.art?.state==='ready'&&(!view.info.materials||view.info.materials.state==='ready'));
   while (!assetsReady()) {
     lifetime.assertActive();
     if (performance.now() > deadline) throw new Error(options.relay?'Relay capture resource timeout':'Art assets unavailable: capture not ready');
