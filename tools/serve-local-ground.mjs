@@ -36,7 +36,7 @@ const address = server.httpServer.address();
 if (!address || typeof address === 'string') throw Error('No loopback address');
 const base = 'http://127.0.0.1:'+address.port;
 const query = '?gameplay=offline-training-v1&match=complete-v1&squads=offline-v1&environment=courtyard-v1&art=standards-v1&lighting=courtyard-light-v1&materials=ai-courtyard-full-v1&dressing=courtyard-dressing-v1&relayPilot=relay-service-v1&qualityCapture=courtyard-gap';
-console.log('FPS_LOOPBACK='+base+'\nA '+base+query+'\nB '+base+query+'#local-ground-v2b');
+console.log('FPS_LOOPBACK='+base+'\nA '+base+query+'#local-ground-reference\nB '+base+query+'#local-ground-v2b');
 let closing=false;
 const close=()=>{if(closing)return;closing=true;server.httpServer.closeAllConnections();server.httpServer.close();};
 process.once('SIGINT',close); process.once('SIGTERM',close);

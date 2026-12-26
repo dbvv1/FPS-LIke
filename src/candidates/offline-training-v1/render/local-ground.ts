@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { reviewedTrainingSearch } from '../../../default-route.js';
 
 const captureQuery = reviewedTrainingSearch + '&relayPilot=relay-service-v1&qualityCapture=courtyard-gap';
-export function wantsLocalGround(loc?: Pick<Location,'protocol'|'hostname'|'search'|'hash'>) {
-  return loc?.protocol === 'http:' && loc.hostname === '127.0.0.1' &&
-    loc.search === captureQuery && loc.hash === '#local-ground-v2b';
+export type GroundArm = 'reference' | 'v2b';
+export function localGroundArm(loc?: Pick<Location,'protocol'|'hostname'|'search'|'hash'>): GroundArm | undefined {
+  if (loc?.protocol !== 'http:' || loc.hostname !== '127.0.0.1' || loc.search !== captureQuery) return;
+  if (loc.hash === '#local-ground-reference') return 'reference';
+  if (loc.hash === '#local-ground-v2b') return 'v2b';
 }
 const files = ['ground.webp','ground_normal.webp','ground_orm.webp'] as const;
 type Trio = [THREE.Texture, THREE.Texture, THREE.Texture];
@@ -13,18 +15,30 @@ type Trio = [THREE.Texture, THREE.Texture, THREE.Texture];
 export class LocalGround {
   private state: 'loading'|'ready'|'fallback'|'disposed' = 'loading';
   private owned = new Set<THREE.Texture>();
+  constructor(private readonly arm: GroundArm) {}
+  private referenceSampler?: {map: THREE.Texture; original: number};
   private binding?: {floor: THREE.MeshStandardMaterial; previous: Trio; current: Trio};
   get info() {
     const b = this.binding;
     const bound = !!b && b.floor.map === b.current[0] && b.floor.normalMap === b.current[1] &&
       b.floor.aoMap === b.current[2] && b.floor.roughnessMap === b.current[2];
-    return { id: 'local-ground-v2b', state: this.state, bound };
+    const samplerMatched = bound && b.current[0].anisotropy === b.current[1].anisotropy &&
+      b.current[0].anisotropy === b.current[2].anisotropy;
+    return { id: 'local-ground-v2b', arm: this.arm, state: this.state, bound, samplerMatched };
   }
   async start(floor: THREE.MeshStandardMaterial, originalReady: Promise<boolean>) {
     try {
       if (!await originalReady || this.state === 'disposed') throw Error('Base floor unavailable');
       if (!floor.map || !floor.normalMap || !floor.aoMap || floor.roughnessMap !== floor.aoMap) throw Error('Incomplete base floor');
       const previous: Trio = [floor.map, floor.normalMap, floor.aoMap];
+      if (previous[1].anisotropy !== previous[2].anisotropy) throw Error('Inconsistent base PBR samplers');
+      // The game's albedo and packed maps have independent async owners. Hold only
+      // this floor's albedo sampler at the PBR value in *both* private arms.
+      if (this.arm === 'reference') {
+        this.referenceSampler = {map: previous[0], original: previous[0].anisotropy};
+        previous[0].anisotropy = previous[1].anisotropy; previous[0].needsUpdate = true;
+        this.binding = {floor, previous, current:previous}; this.state = 'ready'; return;
+      }
       const loader = new THREE.TextureLoader();
       const current = await Promise.all(files.map(async (name, i) => {
         const t = await loader.loadAsync('/__fps-local-ground/' + name);
@@ -36,7 +50,7 @@ export class LocalGround {
         const a = previous[i]!;
         t.colorSpace = a.colorSpace; t.flipY = a.flipY; t.channel = a.channel;
         t.wrapS = a.wrapS; t.wrapT = a.wrapT; t.generateMipmaps = a.generateMipmaps;
-        t.minFilter = a.minFilter; t.magFilter = a.magFilter; t.anisotropy = a.anisotropy;
+        t.minFilter = a.minFilter; t.magFilter = a.magFilter; t.anisotropy = i === 0 ? previous[1].anisotropy : a.anisotropy;
         t.repeat.copy(a.repeat); t.offset.copy(a.offset); t.center.copy(a.center); t.rotation = a.rotation;
         t.needsUpdate = true;
         return t;
@@ -62,11 +76,15 @@ export class LocalGround {
       if (b.floor.roughnessMap === b.current[2]) b.floor.roughnessMap = b.previous[2];
       b.floor.needsUpdate = true; this.binding = undefined;
     }
+    if (this.referenceSampler) {
+      this.referenceSampler.map.anisotropy = this.referenceSampler.original;
+      this.referenceSampler.map.needsUpdate = true; this.referenceSampler = undefined;
+    }
     this.state = 'disposed'; this.release();
   }
 }
-export function localGroundReady(info?: {state: string; bound: boolean}) {
-  if (info?.state === 'loading') return false;
-  if (info?.state !== 'ready' || !info.bound) throw Error('Private ground maps not bound');
+export function localGroundReady(arm: GroundArm, info?: {arm: GroundArm; state: string; bound: boolean; samplerMatched: boolean}) {
+  if (info?.arm === arm && info.state === 'loading') return false;
+  if (info?.arm !== arm || info.state !== 'ready' || !info.bound || !info.samplerMatched) throw Error('Private ground maps not bound');
   return true;
 }

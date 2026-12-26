@@ -1,4 +1,4 @@
-import { LocalGround, wantsLocalGround } from './local-ground.js';
+import { LocalGround, localGroundArm } from './local-ground.js';
 type ObserverCamera = { position: { x: number; y: number; z: number }; yaw: number; pitch: number; fov: number };
 import * as THREE from 'three';
 import { AiMaterials, FullAiMaterials, aiMaterialsEnabled } from './ai-materials.js';
@@ -376,8 +376,9 @@ diffuseColor.rgb*=mix(vec3(1.0),groundWearTexel.rgb,.54);
         weapons: [this.rifle, this.pistol],
         maxAnisotropy,
       }).then(() => { this.rolesDirty = true; });
-      if (fullMaterialsReady && wantsLocalGround(window.location)) {
-        this.localGround = new LocalGround();
+      const groundArm = window.location?.hash ? localGroundArm(window.location) : undefined;
+      if (fullMaterialsReady && groundArm) {
+        this.localGround = new LocalGround(groundArm);
         void this.localGround.start(material, Promise.all([fullMaterialsReady, pbrReady]).then(() =>
           this.aiMaterials?.info.state === 'ready' && this.pbrPack?.info.state === 'ready'));
       }

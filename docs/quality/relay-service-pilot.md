@@ -73,6 +73,6 @@ node --import tsx tools/capture-quality-pair.mjs --commit <40位实际HEAD> --pa
 
 ### 私有地坪 V2b 对照（与面板、天空、法线强度试验分开）
 
-仅供单因素材质诊断，不随网站发布。把已校验的 V2b 三张图 `ground.webp`、`ground_normal.webp`、`ground_orm.webp` 放入忽略目录 `.local-only/ground-v2b/`，运行 `npm ci && npm run build:sites && node tools/serve-local-ground.mjs`。使用终端输出的 A、B 地址分别**全新导航**；B 只多 `#local-ground-v2b`。A/B 在同一构建、同一固定机位保留程序化检修站，均不使用其他试验开关。三个文件均以长度和 SHA-256 验证，不对外提供预览服务。
+仅供单因素材质诊断，不随网站发布。从已校验的 V2b 素材包的 `maps/` 中取出三张图 `ground.webp`、`ground_normal.webp`、`ground_orm.webp` 放入忽略目录 `.local-only/ground-v2b/`，运行 `npm ci && npm run build:sites && node tools/serve-local-ground.mjs`。使用终端输出的 A、B 地址分别**全新导航**；两者仅 fragment 不同：A 为 `#local-ground-reference`，B 为 `#local-ground-v2b`；空 fragment 仍是原程序化面板入口，不作为这组对照。A/B 在同一构建、同一固定机位保留程序化检修站，均不使用其他试验开关。三个文件均以长度和 SHA-256 验证，不对外提供预览服务。
 
-保留原 4 m UV、地坪法线 2.75、粗糙度和光照。A 的完整材质就绪后，B 才把三图一起绑定到实际地坪：基础色和宏观第二采样共用一个 map，ORM 同时供 AO 与粗糙度读取。两次导航须核对 `__shot.renderInfo.pbrPipeline.pack.floorAnisotropy` 的三项实际值相同。B 捕获须等 `__shot.renderInfo.localGround` 为 `state: ready, bound: true`；缺图或指纹不符保留原地面且不会出具 B。诊断叠加会同时保留 A 纹理，不能据此估算只发 B 的显存或加载成本。尚未做真实 GPU 画面对照，不替换默认。
+保留原 4 m UV、地坪法线 2.75、粗糙度和光照。A 的完整材质就绪后，B 才把三图一起绑定到实际地坪：基础色和宏观第二采样共用一个 map，ORM 同时供 AO 与粗糙度读取。原全材质与 PBR 并行加载，地面底色采样可能因完成顺序落在 1 或硬件采样档。两个私有臂都按实际 PBR 法线的采样档固定地面底色，不改变其他物件或公开默认。两次导航须核对 `__shot.renderInfo.pbrPipeline.pack.floorAnisotropy` 的三项实际值相同。两臂捕获须等 `__shot.renderInfo.localGround` 的 arm 匹配，且 `state: ready, bound: true, samplerMatched: true`；缺图或指纹不符保留原地面且不会出具 B。诊断叠加会同时保留 A 纹理，不能据此估算只发 B 的显存或加载成本。尚未做真实 GPU 画面对照，不替换默认。
