@@ -39,6 +39,7 @@ export type CourtyardPbrTargets = {
 export class CourtyardPbrPack {
   private disposed = false;
   private textures: THREE.Texture[] = [];
+  private boundFloor: THREE.MeshStandardMaterial | null = null;
   private wallDetail: PbrWallDetailMaps | null = null;
   private loadedMaps: {
     concreteAlbedo: THREE.Texture; concreteNormal: THREE.Texture; concreteOrm: THREE.Texture;
@@ -49,7 +50,8 @@ export class CourtyardPbrPack {
   private state: 'idle' | 'loading' | 'ready' | 'fallback' | 'disposed' = 'idle';
 
   get info() {
-    return { id: 'pbr-courtyard-v2', state: this.state, mapsLoaded: this.textures.length };
+    return { id: 'pbr-courtyard-v2', state: this.state, mapsLoaded: this.textures.length,
+      floorNormalScale: this.boundFloor?.normalMap ? this.boundFloor.normalScale.toArray() : null };
   }
 
   get settled(): boolean {
@@ -120,7 +122,10 @@ export class CourtyardPbrPack {
       floor.color.setHex(0xfff5e8);
       floor.bumpMap = null;
       floor.normalMap = groundNormal;
-      floor.normalScale.set(2.75, 2.75);
+      // Private loopback A/B: only the tangent-space normal gain differs.
+      const location = typeof window !== 'undefined' ? window.location : undefined;
+      const unitGroundNormal = location?.hostname === '127.0.0.1' && location.hash === '#local-ground-normal1';
+      floor.normalScale.setScalar(unitGroundNormal ? 1 : 2.75);
       floor.aoMap = groundOrm;
       floor.aoMapIntensity = 0.56;
       floor.roughnessMap = groundOrm;
@@ -173,6 +178,7 @@ export class CourtyardPbrPack {
         });
       }
 
+      this.boundFloor = floor;
       this.state = 'ready';
     } catch {
       if (!this.disposed) this.state = 'fallback';
@@ -287,6 +293,7 @@ export class CourtyardPbrPack {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.boundFloor = null;
     this.wallDetail = null;
     this.loadedMaps = null;
     for (const t of this.textures) t.dispose();
