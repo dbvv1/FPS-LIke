@@ -628,7 +628,9 @@ def audit_family(
 
 
 def main() -> None:
-    OUT_PBR.mkdir(parents=True, exist_ok=True)
+    # Source and license statements are reviewed by people, not inferred from generated pixels.
+    if not (OUT_PBR / "README.md").is_file():
+        raise FileNotFoundError(f"Restore the reviewed provenance file before rebuilding: {OUT_PBR / 'README.md'}")
     OUT_LEGACY_AI.mkdir(parents=True, exist_ok=True)
 
     # Remove obsolete unpacked roughness/ao drafts if present
@@ -688,17 +690,6 @@ def main() -> None:
     }
 
     (OUT_PBR / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    (OUT_PBR / "README.md").write_text(
-        "# Tactical Courtyard Nano Banana 3A PBR Material Family & Radiance HDRI (v2)\n\n"
-        "- **Upstream Masters (`sources/*_nb_master.webp`)**: Original CC0-compatible generative material & sky masters produced via Gemini 3 Nano Banana (`1:1` 90° orthographic top-down delighted PBR basecolor + `2:1` spherical sky panorama), with homologous period-matched corner healing prior to toroidal closure.\n"
-        "- **Deterministic Processing (`python tools/pbr-pipeline/build_pbr_family.py`)**: Aligned with `a1dbv` Wave AAA-1 (`domains/game-dev/assets/nano-banana-3a-pipeline.md`):\n"
-        "  1. Bidirectional antisymmetric cosine toroidal $C^1$ seam closure across all 4 edges.\n"
-        "  2. Linear Rec.709 chromaticity-preserving Delighting (`Y_lin in [0.018, 0.65]`).\n"
-        "  3. Co-registered multi-scale periodic Scharr height -> OpenGL `+Y` Tangent-Space Normal (`*_normal.webp`, `THREE.NoColorSpace`).\n"
-        "  4. Packed Linear `ORM` (`*_orm.webp`, `R = Horizon AO`, `G = Roughness`, `B = Metallic`, `THREE.NoColorSpace`).\n"
-        "  5. True 32-bit Radiance Adaptive RLE `.hdr` (`sky_equirect.hdr`, `1024x512`, `zenithPoleStd = 0`, `peakLinearRadiance > 7.0`) consumed via `three/addons/loaders/HDRLoader.js` + `PMREMGenerator.fromEquirectangular()`.\n",
-        encoding="utf-8",
-    )
     print(json.dumps({"ok": True, "materials": {k: v["audit"] for k, v in mat_entries.items()}, "hdr": hdr_meta, "skyAudit": sky_audit}, indent=2))
 
 
