@@ -1,3 +1,4 @@
+import { wantsBay12 } from '../render/local-bay12.js';
 import { localGroundReady, localGroundArm } from '../render/local-ground.js';
 import { createCaptureCanvas, captureOutput } from '../../../capture/output.js';
 import { qualityCaptureOptions, CAPTURE_SIZE, relayResourceState, relayDrawEvidence } from './quality-route.js';
@@ -40,10 +41,12 @@ try {
   const replay = await prepareReplay(lifetime);
   const deadline = performance.now() + 15000;
   const groundArm = location.hash ? localGroundArm(location) : undefined;
-  const assetsReady=()=> (!groundArm || localGroundReady(groundArm, view.info.localGround)) && (options.relay?relayResourceState(view.info,view.relayCaptureEvidence.skySettled,options.relay)==='ready':view.info.art?.state==='ready'&&(!view.info.materials||view.info.materials.state==='ready'));
+  const bay12 = wantsBay12(location);
+  const assetsReady=()=> (!bay12 || view.info.localBay12 === 'ready') && (!groundArm || localGroundReady(groundArm, view.info.localGround)) && (options.relay?relayResourceState(view.info,view.relayCaptureEvidence.skySettled,options.relay)==='ready':view.info.art?.state==='ready'&&(!view.info.materials||view.info.materials.state==='ready'));
   while (!assetsReady()) {
     lifetime.assertActive();
     if (performance.now() > deadline) throw new Error(options.relay?'Relay capture resource timeout':'Art assets unavailable: capture not ready');
+    if (bay12 && view.info.localBay12 === 'fallback') throw new Error('Bay 12 ink unavailable: capture not ready');
     if (view.info.art?.state === 'fallback' || view.info.materials?.state === 'fallback') throw new Error('Art assets unavailable: capture not ready');
     await new Promise(resolve => setTimeout(resolve, 25));
   }

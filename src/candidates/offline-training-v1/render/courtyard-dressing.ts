@@ -1,3 +1,4 @@
+import { LocalBay12, wantsBay12 } from './local-bay12.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export { CourtyardPbrPack } from './pbr-courtyard.js';
@@ -85,7 +86,7 @@ class DressingBuilder {
 
   private target: THREE.Object3D;
 
-  constructor(private readonly root: THREE.Group, private readonly track: Tracked) { this.target = root; }
+  constructor(private readonly root: THREE.Group, private readonly track: Tracked, private readonly bay12?: LocalBay12) { this.target = root; }
 
   private texture(size: number, paint: (context: CanvasRenderingContext2D, size: number) => void, srgb = true) {
     let texture: THREE.Texture;
@@ -366,7 +367,8 @@ class DressingBuilder {
     const cx = 3.15, front = 17.83;
     this.box(3.9, .07, 1.5, this.concrete, cx, .035, 16.55, 1.6);
     for (const px of [1.45, 4.85]) {
-      this.box(.55, 3.2, .3, this.concrete, px, 1.66, front, 1.25);
+      const pier = this.box(.55, 3.2, .3, this.concrete, px, 1.66, front, 1.25);
+      if (px === 4.85) this.bay12?.parts.set(pier, 'jamb');
       this.box(.72, .2, .34, this.concrete, px, .1, front, 1.25);
       this.box(.66, .1, 1, this.metal, px, 3.18, front, 1);
       this.box(.56, .18, .025, this.hazard, px, 1.02, front - .16, .7);
@@ -375,7 +377,8 @@ class DressingBuilder {
     this.box(3.9, .6, .9, this.concrete, cx, 2.99, 17.52, 1.35);
     this.box(4.4, .16, 1.5, this.concrete, cx, 3.4, front, 1.35);
     this.box(4.4, .34, .16, this.trim, cx, 3.29, 16.8, 1.2);
-    this.box(2.95, .52, .28, this.concrete, cx, 2.7, 17.12, 1.1);
+    const lintel = this.box(2.95, .52, .28, this.concrete, cx, 2.7, 17.12, 1.1);
+    this.bay12?.parts.set(lintel, 'lintel');
     // Door frame sits inside the pier reveal; shutter slats are separate ridges.
     this.box(.12, 2.5, .14, this.metal, 1.79, 1.42, 17.87, 1);
     this.box(.12, 2.5, .14, this.metal, 4.51, 1.42, 17.87, 1);
@@ -800,7 +803,7 @@ type MergeGroup = {
   meshes: THREE.Mesh[];
 };
 
-function mergeStaticMeshes(root: THREE.Group, track: Tracked) {
+function mergeStaticMeshes(root: THREE.Group, track: Tracked, bay12?: LocalBay12) {
   root.updateMatrixWorld(true);
   const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const meshes: THREE.Mesh[] = [];
@@ -827,6 +830,7 @@ function mergeStaticMeshes(root: THREE.Group, track: Tracked) {
   const replaced = new Set<THREE.BufferGeometry>();
   for (const group of groups) {
     const merged = mergeGeometries(group.pieces, false);
+    if (bay12 && merged && group.material instanceof THREE.MeshStandardMaterial) bay12.bind(merged, group.material, group.meshes, group.pieces);
     for (const piece of group.pieces) piece.dispose();
     if (!merged) continue;
     if (merged.getAttribute('uv') && !merged.getAttribute('uv1')) {
@@ -847,13 +851,15 @@ function mergeStaticMeshes(root: THREE.Group, track: Tracked) {
 }
 
 /** Builds the unmerged set dressing; tests inspect individual placements on it. */
-export function buildCourtyardDressing(scene: THREE.Scene, track: Tracked) {
+export function buildCourtyardDressing(scene: THREE.Scene, track: Tracked, bay12?: LocalBay12) {
   const root = new THREE.Group(); root.name = 'courtyard-training-build';
   scene.add(root);
-  new DressingBuilder(root, track).build();
+  new DressingBuilder(root, track, bay12).build();
   return root;
 }
 
-export function addCourtyardDressing(scene: THREE.Scene, track: Tracked) {
-  mergeStaticMeshes(buildCourtyardDressing(scene, track), track);
+export function addCourtyardDressing(scene: THREE.Scene, track: Tracked, loc: Parameters<typeof wantsBay12>[0] = globalThis.location, load?: (url: string) => Promise<THREE.Texture>) {
+  const bay12 = wantsBay12(loc) ? new LocalBay12(load) : undefined;
+  mergeStaticMeshes(buildCourtyardDressing(scene, track, bay12), track, bay12);
+  return bay12;
 }
